@@ -1,11 +1,11 @@
 #include "Window.h"
-#include "../Renderer_NGL/NclglRenderer.h" // È·±£Â·¾¶ÕıÈ·
+#include "../Renderer_NGL/NclglRenderer.h" // È·Â·È·
 #include <glad.h>
 #include <iostream>
 #ifdef _WIN32
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
-#  include <GL/gl.h>      // ÎªÁË wglGetProcAddress
+#  include <GL/gl.h>      // Îª wglGetProcAddress
 #endif
 
 int main() {
@@ -17,22 +17,22 @@ int main() {
         return -1;
     }
 
-    // GLAD ³õÊ¼»¯´úÂë±ØĞëÒÆ¶¯µ½ Renderer ¹¹ÔìÖ®ºó
+    // GLAD Ê¼Æ¶ Renderer Ö®
 
     std::cout << "[Step 3] Create Renderer (and GL context)...\n";
 
     try {
-        // 3.1) ´´½¨ Renderer¡£
-        // ÕâÒ»²½»áµ÷ÓÃ OGLRenderer »ùÀà¹¹Ôìº¯Êı£¬Ëü»á´´½¨²¢¼¤»î OpenGL ÉÏÏÂÎÄ
+        // 3.1)  Renderer
+        // Ò» OGLRenderer à¹¹ìº¯á´´ OpenGL 
         NclglRenderer renderer(w);
 
-        // 3.2) ¸æËß´°¿ÚËüÒªÊ¹ÓÃÄÄ¸öäÖÈ¾Æ÷ (ÕâÊÇÉÏ´ÎµÄĞŞ¸´)
-        // (×¢Òâ£ºÔÚ nclgl/OGLRenderer.cpp ÖĞ£¬¹¹Ôìº¯ÊıÄ©Î²¿ÉÄÜ
-        //  ÒÑ¾­µ÷ÓÃÁË window->SetRenderer(this)£¬µ«ÏÔÊ½µ÷ÓÃÒ»´Î¸ü°²È«)
+        // 3.2) ß´ÒªÊ¹Ä¸È¾ (Ï´ÎµŞ¸)
+        // (×¢â£º nclgl/OGLRenderer.cpp Ğ£ìº¯Ä©Î²
+        //  Ñ¾ window->SetRenderer(this)Ê½Ò»Î¸È«)
         w.SetRenderer(&renderer);
 
-        // 3.3) ÔÚ OpenGL ÉÏÏÂÎÄ´´½¨ºó£¬ÏÖÔÚ²ÅÄÜ³õÊ¼»¯ GLAD
-        std::cout << "[Step 2-compat] Init GLAD...\n"; // ²½Öè±àºÅÒÑµ÷Õû
+        // 3.3)  OpenGL Ä´Ú²Ü³Ê¼ GLAD
+        std::cout << "[Step 2-compat] Init GLAD...\n"; // Ñµ
         bool gladOK = false;
 #if defined(GLAD_GL_VERSION_3_3) || defined(GLAD_GL_VERSION_4_5) || defined(GLAD_GL_VERSION_4_6)
         gladOK = gladLoadGL();
@@ -41,18 +41,21 @@ int main() {
 #ifdef _WIN32
             gladOK = gladLoadGLLoader((GLADloadproc)wglGetProcAddress);
 #else
-            // ÆäËûÆ½Ì¨...
+            // Æ½Ì¨...
             extern void* yourGetProcAddress(const char* name);
             gladOK = gladLoadGLLoader((GLADloadproc)yourGetProcAddress);
 #endif
         }
 
         if (!gladOK) {
-            // Èç¹ûÔÚÕâÀïÊ§°Ü£¬ËµÃ÷ OGLRenderer Ã»ÄÜ³É¹¦´´½¨ÉÏÏÂÎÄ
+            // Ê§Ü£Ëµ OGLRenderer Ã»Ü³É¹
             throw std::runtime_error("GLAD init failed (after renderer creation)!");
         }
 
         std::cout << "[OK] GLAD. GL_VERSION=" << (const char*)glGetString(GL_VERSION) << "\n";
+
+        renderer.CompletePostContextInit();
+
 
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
@@ -60,11 +63,11 @@ int main() {
         glCullFace(GL_BACK);
         glClearColor(0.20f, 0.25f, 0.30f, 1.0f);
 
-        // 3.4) ¼ÌĞøÉèÖÃ
+        // 3.4) 
         w.LockMouseToWindow(true);
         w.ShowOSPointer(false);
 
-        // 3.5) ½øÈëÖ÷Ñ­»·
+        // 3.5) Ñ­
         std::cout << "[Step 4] Enter Main Loop...\n";
         while (w.UpdateWindow()) {
             float dt = w.GetTimer()->GetTimeDeltaMSec();
