@@ -36,14 +36,23 @@ as the current renderer of the passed 'parent' Window. Not the best
 way to do it - but it kept the Tutorial code down to a minimum!
 */
 OGLRenderer::OGLRenderer(Window &window)	{
+	std::cout << "[OGLRenderer] Constructor started\n";
+	std::cout.flush();
+
 	init					= false;
 	HWND windowHandle = window.GetHandle();
 
+	std::cout << "[OGLRenderer] Window handle obtained: " << windowHandle << "\n";
+	std::cout.flush();
+
 	// Did We Get A Device Context?
-	if (!(deviceContext=GetDC(windowHandle)))		{					
+	if (!(deviceContext=GetDC(windowHandle)))		{
 		std::cout << "OGLRenderer::OGLRenderer(): Failed to create window!\n";
 		return;
 	}
+
+	std::cout << "[OGLRenderer] Device context created successfully\n";
+	std::cout.flush();
 	
 	//A pixel format descriptor is a struct that tells the Windows OS what type of front / back buffers we want to create etc
 	PIXELFORMATDESCRIPTOR pfd;
@@ -69,6 +78,9 @@ OGLRenderer::OGLRenderer(Window &window)	{
 		return;
 	}
 
+	std::cout << "[OGLRenderer] About to create temporary context\n";
+	std::cout.flush();
+
 	HGLRC		tempContext;		//We need a temporary OpenGL context to check for OpenGL 3.2 compatibility...stupid!!!
 	if (!(tempContext=wglCreateContext(deviceContext)))				{	// Are We Able To get the temporary context?
 		std::cout << "OGLRenderer::OGLRenderer(): Cannot create a temporary context!\n";
@@ -76,19 +88,44 @@ OGLRenderer::OGLRenderer(Window &window)	{
 		return;
 	}
 
+	std::cout << "[OGLRenderer] Temporary context created, making it current\n";
+	std::cout.flush();
+
 	if(!wglMakeCurrent(deviceContext,tempContext))					{	// Try To Activate The Rendering Context
 		std::cout << "OGLRenderer::OGLRenderer(): Cannot set temporary context!\n";
 		wglDeleteContext(tempContext);
 		return;
 	}
 
-	//if (!gladLoadGL()) {
-	//	std::cout << "OGLRenderer::OGLRenderer(): Cannot initialise GLAD!\n";	//It's all gone wrong!
-	//	return;
-	//}
+	std::cout << "[OGLRenderer] Temporary context is now current\n";
+	std::cout.flush();
+
+	std::cout << "[OGLRenderer] About to initialize GLAD for temporary context\n";
+	std::cout.flush();
+
+	// Initialize GLAD to load OpenGL function pointers
+	// This is required because glad.h redefines OpenGL functions as function pointers
+	int gladVersion = gladLoadGL();
+
+	std::cout << "[OGLRenderer] gladLoadGL returned: " << gladVersion << "\n";
+	std::cout.flush();
+
+	if (!gladVersion) {
+		std::cout << "OGLRenderer::OGLRenderer(): Cannot initialise GLAD for temporary context!\n";
+		wglDeleteContext(tempContext);
+		return;
+	}
+
+	std::cout << "[OGLRenderer] GLAD initialized successfully, version: " << gladVersion << "\n";
+	std::cout.flush();
 
 	//Now we have a temporary context, we can find out if we support OGL 3.x
-	char* ver = (char*)glGetString(GL_VERSION); // ver must equal "3.2.0" (or greater!)
+	const char* ver = (const char*)glGetString(GL_VERSION); // ver must equal "3.2.0" (or greater!)
+	if (!ver) {
+		std::cout << "OGLRenderer::OGLRenderer(): Failed to get OpenGL version string!\n";
+		wglDeleteContext(tempContext);
+		return;
+	}
 	int major = ver[0] - '0';		//casts the 'correct' major version integer from our version string
 	int minor = ver[2] - '0';		//casts the 'correct' minor version integer from our version string
 
@@ -135,7 +172,7 @@ OGLRenderer::OGLRenderer(Window &window)	{
 
 	//If we get this far, everything's going well!
 
-#ifdef OPENGL_DEBUGGING
+#ifdef _DEBUG
 	auto debugMessageCallback = reinterpret_cast<PFNGLDEBUGMESSAGECALLBACKPROC>(wglGetProcAddress("glDebugMessageCallback"));
 	if (!debugMessageCallback) {
 		debugMessageCallback = reinterpret_cast<PFNGLDEBUGMESSAGECALLBACKPROC>(wglGetProcAddress("glDebugMessageCallbackARB"));
@@ -165,7 +202,8 @@ OGLRenderer::OGLRenderer(Window &window)	{
 
 	CheckAndLogGLErrors("OGLRenderer::OGLRenderer - post context initialisation");
 
-	window.SetRenderer(this);					//Tell our window about the new renderer! (Which will in turn resize the renderer window to fit...)
+	// NOTE: SetRenderer is now called manually in main.cpp after GLAD initialization
+	// window.SetRenderer(this);					//Tell our window about the new renderer! (Which will in turn resize the renderer window to fit...)
 	init = true;
 }
 
@@ -277,8 +315,8 @@ const char* OGLRenderer::GLErrorToString(GLenum errorCode) {
 	}
 }
 
-#ifdef OPENGL_DEBUGGING
-void OGLRenderer::DebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar* message, const void* userParam)   {
+#ifdef _DEBUG
+void CALLBACK OGLRenderer::DebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar* message, const void* userParam)   {
         auto SourceToString = [](GLenum src) {
                 switch (src) {
                 case GL_DEBUG_SOURCE_API_ARB: return "API";

@@ -72,13 +72,12 @@ GLuint CompileInlineShader(GLenum stage, const char* source, const std::string& 
     if (status != GL_TRUE) {
         GLint logLength = 0;
         glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLength);
-        std::string info(std::max(logLength, 1));
+        std::string info(std::max(logLength, 1), '\0');
         if (logLength > 0) {
-            glGetShaderInfoLog(shader, logLength, nullptr, info.data());
+            glGetShaderInfoLog(shader, logLength, nullptr, &info[0]);
         }
         std::stringstream ss;
-        ss << "[MinimalShader] Compile failure in '" << label << "'
-" << info;
+        ss << "[MinimalShader] Compile failure in '" << label << "'\n" << info;
         std::cerr << ss.str() << std::endl;
         glDeleteShader(shader);
         throw std::runtime_error(ss.str());
@@ -99,13 +98,12 @@ GLuint LinkInlineProgram(GLuint vs, GLuint fs, const std::string& label) {
     if (status != GL_TRUE) {
         GLint logLength = 0;
         glGetProgramiv(program, GL_INFO_LOG_LENGTH, &logLength);
-        std::string info(std::max(logLength, 1));
+        std::string info(std::max(logLength, 1), '\0');
         if (logLength > 0) {
-            glGetProgramInfoLog(program, logLength, nullptr, info.data());
+            glGetProgramInfoLog(program, logLength, nullptr, &info[0]);
         }
         std::stringstream ss;
-        ss << "[MinimalShader] Link failure for program '" << label << "'
-" << info;
+        ss << "[MinimalShader] Link failure for program '" << label << "'\n" << info;
         std::cerr << ss.str() << std::endl;
         glDeleteProgram(program);
         throw std::runtime_error(ss.str());
@@ -117,26 +115,27 @@ GLuint LinkInlineProgram(GLuint vs, GLuint fs, const std::string& label) {
 
 }
 
-// 使用 Mesh::MeshFromVectors 构建一个最小的双三角形四边形
-static Mesh* BuildQuadWithMeshFromVectors() {
-    // 顶点位置（Z=0 的单位方形，居中）
+// 使用 Mesh::MeshFromVectors 构建一个立方体
+static Mesh* BuildCubeWithMeshFromVectors() {
+    // 立方体的8个顶点位置
     std::vector<Vector3> positions = {
-        Vector3(-1.0f, -1.0f, 0.0f), // 0
-        Vector3(1.0f, -1.0f, 0.0f), // 1
-        Vector3(1.0f,  1.0f, 0.0f), // 2
-        Vector3(-1.0f,  1.0f, 0.0f)  // 3
+        // 前面 (z = 1)
+        Vector3(-1.0f, -1.0f,  1.0f), // 0
+        Vector3( 1.0f, -1.0f,  1.0f), // 1
+        Vector3( 1.0f,  1.0f,  1.0f), // 2
+        Vector3(-1.0f,  1.0f,  1.0f), // 3
+        // 后面 (z = -1)
+        Vector3(-1.0f, -1.0f, -1.0f), // 4
+        Vector3( 1.0f, -1.0f, -1.0f), // 5
+        Vector3( 1.0f,  1.0f, -1.0f), // 6
+        Vector3(-1.0f,  1.0f, -1.0f)  // 7
     };
 
-    // 颜色（可选，不需要可以给空；但很多同学喜欢给个可视颜色）
-    std::vector<Vector4> colours = {
-        Vector4(1,0,0,1), Vector4(0,1,0,1),
-        Vector4(0,0,1,1), Vector4(1,1,0,1)
-    };
+    // 颜色（蓝色）
+    std::vector<Vector4> colours(8, Vector4(0.0f, 0.0f, 1.0f, 1.0f));
 
     // UV（可选）
-    std::vector<Vector2> tex = {
-        Vector2(0,0), Vector2(1,0), Vector2(1,1), Vector2(0,1)
-    };
+    std::vector<Vector2> tex(8, Vector2(0, 0));
 
     // 法线/切线/蒙皮数据（本例不用，传空）
     std::vector<Vector3> normals;
@@ -144,12 +143,23 @@ static Mesh* BuildQuadWithMeshFromVectors() {
     std::vector<Vector4> skinWeights;
     std::vector<Vector4i> skinIndices;
 
-    // 索引（两个三角形）
+    // 索引（12个三角形，每个面2个三角形）
     std::vector<unsigned int> indices = {
-        0,1,2,  2,3,0
+        // 前面
+        0, 1, 2,  2, 3, 0,
+        // 右面
+        1, 5, 6,  6, 2, 1,
+        // 后面
+        5, 4, 7,  7, 6, 5,
+        // 左面
+        4, 0, 3,  3, 7, 4,
+        // 上面
+        3, 2, 6,  6, 7, 3,
+        // 下面
+        4, 5, 1,  1, 0, 4
     };
 
-    // 一个子网格，绘制 6 个索引，从 base=0 开始
+    // 一个子网格，绘制所有索引
     Mesh::SubMesh sm;
     sm.start = 0; sm.count = (int)indices.size(); sm.base = 0;
     std::vector<Mesh::SubMesh> layers = { sm };
@@ -164,8 +174,6 @@ static Mesh* BuildQuadWithMeshFromVectors() {
 void NclglRenderer::LoadAssets() {
     // 1) 相机
     camera = new Camera(0.0f, 0.0f, Vector3(0, 0, 8));
-    window.LockMouseToWindow(true);
-    window.ShowOSPointer(false);
 
     // 2) Shader
     const char* vertPath = "BasicVert.glsl";
@@ -182,8 +190,8 @@ void NclglRenderer::LoadAssets() {
         throw std::runtime_error(errorMsg);
     }
 
-    // 3) Mesh：用自建 Quad（也可以换成 LoadFromMeshFile("assets/models/xxx.mesh")）
-    mesh = BuildQuadWithMeshFromVectors();
+    // 3) Mesh：用自建 Cube
+    mesh = BuildCubeWithMeshFromVectors();
 
     // 4) 矩阵（用当前窗口大小计算纵横比）
     const int w = (int)window.GetScreenSize().x;
@@ -207,10 +215,6 @@ void NclglRenderer::LoadAssets() {
 
 
 void NclglRenderer::UpdateScene(float msec) {
-    if (pendingPostInit) {
-        CompletePostContextInit();
-    }
-
     if (!camera) {
         return;
     }
@@ -223,10 +227,6 @@ void NclglRenderer::UpdateScene(float msec) {
 }
 
 void NclglRenderer::RenderScene() {
-    if (pendingPostInit) {
-        CompletePostContextInit();
-    }
-
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
     glClearColor(0.12f, 0.12f, 0.12f, 1.0f);
@@ -262,7 +262,7 @@ void NclglRenderer::RenderScene() {
     }
 
     SwapBuffers();
-    OGLRenderer::CheckAndLogGLErrors("NclglRenderer::RenderScene");
+    // OGLRenderer::CheckAndLogGLErrors("NclglRenderer::RenderScene");  // Commented out to reduce console spam
 }
 
 void NclglRenderer::InitMinimalTrianglePipeline() {
@@ -432,40 +432,52 @@ void NclglRenderer::PerformRenderSelfCheck() {
 }
 
 
+void NclglRenderer::InitializeAssets() {
+    CompletePostContextInit();
+}
+
 void NclglRenderer::CompletePostContextInit() {
+    std::cout << "[Renderer] Starting post-context initialization...\n";
+
     if (!pendingPostInit) {
+        std::cout << "[Renderer] Already initialized, skipping.\n";
         return;
     }
 
+    // 初始化备用渲染管线（最小三角形）
     if (!minimalPipelineReady) {
         try {
+            std::cout << "[Renderer] Initializing minimal triangle pipeline...\n";
             if (!glGenVertexArrays || !glCreateProgram) {
                 throw std::runtime_error("OpenGL function pointers not initialised for minimal pipeline.");
             }
             InitMinimalTrianglePipeline();
+            std::cout << "[Renderer] Minimal triangle pipeline ready.\n";
         }
         catch (const std::exception& e) {
             std::cerr << "[Renderer] Minimal triangle pipeline creation failed: " << e.what() << "\n";
             minimalPipelineReady = false;
             useMinimalPipeline = true;
-            pendingPostInit = true;
+            pendingPostInit = false;  // 标记为已完成，即使失败
             return;
         }
     }
 
-    if (!shader) {
-        try {
-            LoadAssets();
-            useMinimalPipeline = false;
-        }
-        catch (const std::exception& e) {
-            std::cerr << "[Renderer] LoadAssets() failed: " << e.what() << "\n";
-            std::cerr << "[Renderer] Continuing with minimal triangle pipeline." << "\n";
-            useMinimalPipeline = true;
-        }
+    // 加载主要资源（着色器、网格、相机等）
+    try {
+        std::cout << "[Renderer] Loading assets (shader, mesh, camera)...\n";
+        LoadAssets();
+        useMinimalPipeline = false;
+        std::cout << "[Renderer] Assets loaded successfully.\n";
+    }
+    catch (const std::exception& e) {
+        std::cerr << "[Renderer] LoadAssets() failed: " << e.what() << "\n";
+        std::cerr << "[Renderer] Falling back to minimal triangle pipeline.\n";
+        useMinimalPipeline = true;
     }
 
     pendingPostInit = false;
+    std::cout << "[Renderer] Post-context initialization complete.\n";
     PerformRenderSelfCheck();
 }
 

@@ -207,6 +207,11 @@
     <None Include="..\assets\shaders\BasicFrag.glsl" />
     <None Include="..\assets\shaders\BasicVert.glsl" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\external\CSC8502 GLTF\nclgl\nclgl.vcxproj">
+      <Project>{2b2b3a5b-c005-47e2-89e0-24509117166c}</Project>
+    </ProjectReference>
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

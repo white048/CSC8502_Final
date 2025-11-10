@@ -13,6 +13,10 @@ public:
     void UpdateScene(float msec);
     void RenderScene();
 
+    // Must be called after GLAD is initialized
+    void InitializeAssets();
+    void CompletePostContextInit();  // Deprecated: use InitializeAssets() instead
+
 protected:
     void InitGL();
     void LoadAssets();
@@ -20,7 +24,6 @@ protected:
     void DestroyMinimalTrianglePipeline();
     void RenderMinimalTriangle();
     void PerformRenderSelfCheck();
-    void CompletePostContextInit();
 
     Window& window;
     Camera* camera;

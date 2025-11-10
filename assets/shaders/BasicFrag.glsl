@@ -1,5 +1,7 @@
 #version 330 core
+in vec4 vertColor;
 out vec4 fragColor;
+
 void main(){
-    fragColor = vec4(0.85, 0.90, 1.00, 1.0);
+    fragColor = vertColor;  // Use vertex color (blue from cube vertices)
 }
