@@ -1,0 +1,248 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="src">
+      <UniqueIdentifier>{7f0222b7-1d54-4cfe-b466-10a164714d84}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Core">
+      <UniqueIdentifier>{9defb9df-8c19-49a5-9662-3247cbb3dd28}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Engine">
+      <UniqueIdentifier>{6cbd07f4-6716-4be4-8e1a-a3ace4df11b7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Scene">
+      <UniqueIdentifier>{bdadc445-9ff3-4caf-9efb-33eaec7a538d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Renderer_NGL">
+      <UniqueIdentifier>{d272f27b-fc40-44a1-848f-b843e25871af}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\App">
+      <UniqueIdentifier>{821868e0-ce4e-47d1-baaa-8f6eba59edc1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Precompiled">
+      <UniqueIdentifier>{ffb68220-3a95-4911-bd30-3c8eae6ce9da}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Core\Interfaces">
+      <UniqueIdentifier>{af1513cd-9d7f-488e-8444-1c5cb2421814}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Core\Common">
+      <UniqueIdentifier>{0213e551-1ebe-4ecf-bc8d-eaab678aca37}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Engine\Systems">
+      <UniqueIdentifier>{9b530d8c-b8a9-4c9d-92ce-ea3ad1aa7ff3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Scene\Components">
+      <UniqueIdentifier>{2fae00e9-8ace-476b-aeda-86a147f5d4c8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\Renderer_NGL\Effects">
+      <UniqueIdentifier>{cb5f3aaa-588d-4c03-85ef-abb9ce75e718}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="assets">
+      <UniqueIdentifier>{8fe08699-42c6-4b8e-b270-55cf4bf719ea}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="assets\shaders">
+      <UniqueIdentifier>{a4ac3da3-9425-4e88-ae01-52c99a6376bc}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\Core\Logger.cpp">
+      <Filter>src\Core</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\AssetManager.cpp">
+      <Filter>src\Engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Engine.cpp">
+      <Filter>src\Engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Systems\CameraSystem.cpp">
+      <Filter>src\Engine\Systems</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Systems\InputSystem.cpp">
+      <Filter>src\Engine\Systems</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Engine\Systems\TimePeriodManager.cpp">
+      <Filter>src\Engine\Systems</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\SceneGraph.cpp">
+      <Filter>src\Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\SceneNode.cpp">
+      <Filter>src\Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\Components\CameraComponent.cpp">
+      <Filter>src\Scene\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\Components\CameraTrackComponent.cpp">
+      <Filter>src\Scene\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\Components\LightComponent.cpp">
+      <Filter>src\Scene\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\Components\RenderComponent.cpp">
+      <Filter>src\Scene\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\Components\SkeletalAnimComponent.cpp">
+      <Filter>src\Scene\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\Components\SkyboxComponent.cpp">
+      <Filter>src\Scene\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\Components\TerrainComponent.cpp">
+      <Filter>src\Scene\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Scene\Components\TimeSwapComponent.cpp">
+      <Filter>src\Scene\Components</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\GltfLoader.cpp">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\HeightmapLoader.cpp">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\NclglAssetFactory.cpp">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\NclglMesh.cpp">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\NclglRenderer.cpp">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\NclglShader.cpp">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\NclglTexture.cpp">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\Effects\PostProcessManager.cpp">
+      <Filter>src\Renderer_NGL\Effects</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\Effects\ShadowManager.cpp">
+      <Filter>src\Renderer_NGL\Effects</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\App\AppConfig.cpp">
+      <Filter>src\App</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\App\GameScene.cpp">
+      <Filter>src\App</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\App\main.cpp">
+      <Filter>src\App</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Precompiled\pch.cpp">
+      <Filter>src\Precompiled</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\Core\Interfaces\IComponent.h">
+      <Filter>src\Core\Interfaces</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Core\Interfaces\IRenderer.h">
+      <Filter>src\Core\Interfaces</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Core\Interfaces\ISystem.h">
+      <Filter>src\Core\Interfaces</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Core\Common\AssetDefs.h">
+      <Filter>src\Core\Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Core\Common\Primitives.h">
+      <Filter>src\Core\Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Core\Common\Transform.h">
+      <Filter>src\Core\Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Core\Logger.h">
+      <Filter>src\Core</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\AssetManager.h">
+      <Filter>src\Engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Engine.h">
+      <Filter>src\Engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Systems\CameraSystem.h">
+      <Filter>src\Engine\Systems</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Systems\InputSystem.h">
+      <Filter>src\Engine\Systems</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Engine\Systems\TimePeriodManager.h">
+      <Filter>src\Engine\Systems</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\SceneGraph.h">
+      <Filter>src\Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\SceneNode.h">
+      <Filter>src\Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\Components\CameraComponent.h">
+      <Filter>src\Scene\Components</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\Components\CameraTrackComponent.h">
+      <Filter>src\Scene\Components</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\Components\LightComponent.h">
+      <Filter>src\Scene\Components</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\Components\RenderComponent.h">
+      <Filter>src\Scene\Components</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\Components\SkeletalAnimComponent.h">
+      <Filter>src\Scene\Components</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\Components\SkyboxComponent.h">
+      <Filter>src\Scene\Components</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\Components\TerrainComponent.h">
+      <Filter>src\Scene\Components</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Scene\Components\TimeSwapComponent.h">
+      <Filter>src\Scene\Components</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\GltfLoader.h">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\HeightmapLoader.h">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\NclglAssetFactory.h">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\NclglMesh.h">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\NclglRenderer.h">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\NclglShader.h">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\NclglTexture.h">
+      <Filter>src\Renderer_NGL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\Effects\PostProcessManager.h">
+      <Filter>src\Renderer_NGL\Effects</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\Effects\ShadowManager.h">
+      <Filter>src\Renderer_NGL\Effects</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\App\AppConfig.h">
+      <Filter>src\App</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\App\GameScene.h">
+      <Filter>src\App</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Precompiled\pch.h">
+      <Filter>src\Precompiled</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\assets\shaders\BasicFrag.glsl">
+      <Filter>assets\shaders</Filter>
+    </None>
+    <None Include="..\assets\shaders\BasicVert.glsl">
+      <Filter>assets\shaders</Filter>
+    </None>
+  </ItemGroup>
+</Project>
