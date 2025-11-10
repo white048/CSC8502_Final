@@ -5,6 +5,7 @@
 #include <array>
 #include <iostream>
 #include <sstream>
+#include <iomanip>
 #include <string>
 #include <vector>
 #include <glad.h>
@@ -31,14 +32,32 @@ NclglRenderer::NclglRenderer(Window& parent)
     , pendingPostInit(true)
     , minimalProgram(0)
     , minimalVAO(0)
-    , minimalVBO(0) {
+    , minimalVBO(0)
+    , wireframeMode(false)
+    , depthTestEnabled(true)
+    , cullFaceMode(1)  // Start with backface culling
+    , showFpsInTitle(true)
+    , fpsAccumulator(0.0f)
+    , fpsFrameCount(0)
+    , lastFPS(0.0f)
+    , cameraYaw(0.0f)
+    , cameraPitch(0.0f)
+    , cameraPosition(0, 0, 10)
+    , cameraSpeed(10.0f)
+    , mouseSensitivity(0.1f)
+    , axesVAO(0)
+    , axesVBO(0)
+    , axesShader(nullptr)
+    , axesReady(false) {
 }
 
 NclglRenderer::~NclglRenderer(void) {
     DestroyMinimalTrianglePipeline();
+    DestroyCoordinateAxes();
     delete mesh;
     delete shader;
     delete camera;
+    delete axesShader;
     mesh = nullptr;
     shader = nullptr;
     camera = nullptr;
@@ -219,11 +238,20 @@ void NclglRenderer::UpdateScene(float msec) {
         return;
     }
 
+    // Handle all keyboard input (F1-F4, WASD, R, etc.)
+    HandleKeyboardInput(msec);
+
+    // Update FPS display
+    UpdateFPSDisplay(msec);
+
+    // Update camera (now controlled by HandleCameraMovement)
     camera->UpdateCamera(msec);
     viewMatrix = camera->BuildViewMatrix();
 
+    // Rotate cube animation
     rotation += msec * 0.01f;
-    modelMatrix = Matrix4::Rotation(rotation, Vector3(0, 1, 0));
+    modelMatrix = Matrix4::Rotation(rotation, Vector3(0, 1, 0)) *
+                  Matrix4::Rotation(rotation * 0.7f, Vector3(1, 0, 0));
 }
 
 void NclglRenderer::RenderScene() {
@@ -255,6 +283,9 @@ void NclglRenderer::RenderScene() {
         mesh->Draw();
 
         glUseProgram(0);
+
+        // Render coordinate axes for reference
+        RenderCoordinateAxes();
     }
     else {
         useMinimalPipeline = true;
@@ -262,7 +293,9 @@ void NclglRenderer::RenderScene() {
     }
 
     SwapBuffers();
-    // OGLRenderer::CheckAndLogGLErrors("NclglRenderer::RenderScene");  // Commented out to reduce console spam
+
+    // Check for GL errors in debug/verbose mode
+    // CHECK_GL_ERROR("RenderScene");  // Uncomment for detailed error checking
 }
 
 void NclglRenderer::InitMinimalTrianglePipeline() {
@@ -477,7 +510,345 @@ void NclglRenderer::CompletePostContextInit() {
     }
 
     pendingPostInit = false;
+
+    // Initialize coordinate axes for visualization
+    InitCoordinateAxes();
+
     std::cout << "[Renderer] Post-context initialization complete.\n";
     PerformRenderSelfCheck();
+}
+
+// ============================================================================
+// ERROR CHECKING
+// ============================================================================
+
+void NclglRenderer::CheckGLError(const char* file, int line, const char* stage) {
+    GLenum err;
+    bool hasError = false;
+    while ((err = glGetError()) != GL_NO_ERROR) {
+        hasError = true;
+        const char* errorStr = "UNKNOWN";
+        switch (err) {
+            case GL_INVALID_ENUM:                  errorStr = "INVALID_ENUM"; break;
+            case GL_INVALID_VALUE:                 errorStr = "INVALID_VALUE"; break;
+            case GL_INVALID_OPERATION:             errorStr = "INVALID_OPERATION"; break;
+            case GL_STACK_OVERFLOW:                errorStr = "STACK_OVERFLOW"; break;
+            case GL_STACK_UNDERFLOW:               errorStr = "STACK_UNDERFLOW"; break;
+            case GL_OUT_OF_MEMORY:                 errorStr = "OUT_OF_MEMORY"; break;
+            case GL_INVALID_FRAMEBUFFER_OPERATION: errorStr = "INVALID_FRAMEBUFFER_OPERATION"; break;
+        }
+        std::cerr << "[GL_ERROR] " << errorStr << " (0x" << std::hex << err << std::dec
+                  << ") at " << file << ":" << line << " in " << stage << std::endl;
+    }
+}
+
+// ============================================================================
+// FPS DISPLAY
+// ============================================================================
+
+void NclglRenderer::UpdateFPSDisplay(float deltaTime) {
+    fpsAccumulator += deltaTime;
+    fpsFrameCount++;
+
+    // Update FPS every 0.5 seconds
+    if (fpsAccumulator >= 500.0f) {
+        lastFPS = (fpsFrameCount * 1000.0f) / fpsAccumulator;
+
+        if (showFpsInTitle) {
+            std::ostringstream titleStream;
+            titleStream << "CSC8502 Blue Cube | FPS: " << std::fixed << std::setprecision(1) << lastFPS
+                       << " | Frame: " << std::setprecision(2) << (fpsAccumulator / fpsFrameCount) << "ms"
+                       << " | [F1]Wire [F2]Depth [F3]Cull [R]Reset";
+            window.SetTitle(titleStream.str());
+        }
+
+        fpsAccumulator = 0.0f;
+        fpsFrameCount = 0;
+    }
+}
+
+// ============================================================================
+// KEYBOARD INPUT HANDLING
+// ============================================================================
+
+void NclglRenderer::HandleKeyboardInput(float msec) {
+    Keyboard* kb = Window::GetKeyboard();
+    if (!kb) return;
+
+    // F1: Toggle wireframe mode
+    if (kb->KeyTriggered(KEYBOARD_F1)) {
+        wireframeMode = !wireframeMode;
+        glPolygonMode(GL_FRONT_AND_BACK, wireframeMode ? GL_LINE : GL_FILL);
+        std::cout << "[Input] Wireframe mode: " << (wireframeMode ? "ON" : "OFF") << std::endl;
+        CHECK_GL_ERROR("Toggle wireframe");
+    }
+
+    // F2: Toggle depth test
+    if (kb->KeyTriggered(KEYBOARD_F2)) {
+        depthTestEnabled = !depthTestEnabled;
+        if (depthTestEnabled) {
+            glEnable(GL_DEPTH_TEST);
+        } else {
+            glDisable(GL_DEPTH_TEST);
+            // When depth test is off, disable culling to see all faces
+            glDisable(GL_CULL_FACE);
+        }
+        std::cout << "[Input] Depth test: " << (depthTestEnabled ? "ON" : "OFF");
+        if (!depthTestEnabled) {
+            std::cout << " (culling also disabled for visibility)";
+        }
+        std::cout << std::endl;
+        CHECK_GL_ERROR("Toggle depth test");
+    }
+
+    // F3: Cycle cull face mode (off -> back -> front -> off)
+    if (kb->KeyTriggered(KEYBOARD_F3)) {
+        cullFaceMode = (cullFaceMode + 1) % 3;
+
+        switch (cullFaceMode) {
+            case 0:  // Off
+                glDisable(GL_CULL_FACE);
+                std::cout << "[Input] Face culling: OFF" << std::endl;
+                break;
+            case 1:  // Back face culling (normal)
+                glEnable(GL_CULL_FACE);
+                glCullFace(GL_BACK);
+                glFrontFace(GL_CCW);  // Counter-clockwise is front
+                std::cout << "[Input] Face culling: BACK (CCW=front)" << std::endl;
+                break;
+            case 2:  // Front face culling
+                glEnable(GL_CULL_FACE);
+                glCullFace(GL_FRONT);
+                glFrontFace(GL_CCW);
+                std::cout << "[Input] Face culling: FRONT (CCW=front, showing back faces)" << std::endl;
+                break;
+        }
+        CHECK_GL_ERROR("Toggle cull face");
+    }
+
+    // F4: Toggle FPS display in title
+    if (kb->KeyTriggered(KEYBOARD_F4)) {
+        showFpsInTitle = !showFpsInTitle;
+        if (!showFpsInTitle) {
+            window.SetTitle("CSC8502 Blue Cube");
+        }
+        std::cout << "[Input] FPS overlay in title: " << (showFpsInTitle ? "ON" : "OFF") << std::endl;
+    }
+
+    // R: Reset camera
+    if (kb->KeyTriggered(KEYBOARD_R)) {
+        ResetCamera();
+        std::cout << "[Input] Camera reset to default position" << std::endl;
+    }
+
+    // Handle camera movement
+    HandleCameraMovement(msec);
+}
+
+// ============================================================================
+// CAMERA CONTROL
+// ============================================================================
+
+void NclglRenderer::HandleCameraMovement(float msec) {
+    if (!camera) return;
+
+    Keyboard* kb = Window::GetKeyboard();
+    Mouse* mouse = Window::GetMouse();
+    if (!kb) return;
+
+    float deltaTime = msec / 1000.0f;  // Convert to seconds
+    float moveSpeed = cameraSpeed * deltaTime;
+
+    // Get camera forward and right vectors
+    Matrix4 cameraRotation = Matrix4::Rotation(cameraYaw, Vector3(0, 1, 0)) *
+                             Matrix4::Rotation(cameraPitch, Vector3(1, 0, 0));
+
+    Vector3 forward(cameraRotation.values[2], cameraRotation.values[6], cameraRotation.values[10]);
+    Vector3 right(cameraRotation.values[0], cameraRotation.values[4], cameraRotation.values[8]);
+    forward.Normalise();
+    right.Normalise();
+
+    // WASD movement
+    if (kb->KeyDown(KEYBOARD_W)) {
+        cameraPosition = cameraPosition - (forward * moveSpeed);
+    }
+    if (kb->KeyDown(KEYBOARD_S)) {
+        cameraPosition = cameraPosition + (forward * moveSpeed);
+    }
+    if (kb->KeyDown(KEYBOARD_A)) {
+        cameraPosition = cameraPosition - (right * moveSpeed);
+    }
+    if (kb->KeyDown(KEYBOARD_D)) {
+        cameraPosition = cameraPosition + (right * moveSpeed);
+    }
+
+    // Up/Down movement
+    if (kb->KeyDown(KEYBOARD_SPACE)) {
+        cameraPosition.y += moveSpeed;
+    }
+    if (kb->KeyDown(KEYBOARD_CONTROL)) {
+        cameraPosition.y -= moveSpeed;
+    }
+
+    // Mouse look (if mouse available)
+    if (mouse) {
+        Vector2 mouseDelta = mouse->GetRelativePosition();
+        cameraYaw -= mouseDelta.x * mouseSensitivity;
+        cameraPitch -= mouseDelta.y * mouseSensitivity;
+
+        // Clamp pitch to avoid gimbal lock
+        if (cameraPitch > 89.0f) cameraPitch = 89.0f;
+        if (cameraPitch < -89.0f) cameraPitch = -89.0f;
+    }
+
+    // Arrow keys as alternative rotation
+    if (kb->KeyDown(KEYBOARD_LEFT)) {
+        cameraYaw += 50.0f * deltaTime;
+    }
+    if (kb->KeyDown(KEYBOARD_RIGHT)) {
+        cameraYaw -= 50.0f * deltaTime;
+    }
+    if (kb->KeyDown(KEYBOARD_UP)) {
+        cameraPitch += 50.0f * deltaTime;
+        if (cameraPitch > 89.0f) cameraPitch = 89.0f;
+    }
+    if (kb->KeyDown(KEYBOARD_DOWN)) {
+        cameraPitch -= 50.0f * deltaTime;
+        if (cameraPitch < -89.0f) cameraPitch = -89.0f;
+    }
+
+    // Update camera position and orientation
+    camera->SetPosition(cameraPosition);
+    camera->SetYaw(cameraYaw);
+    camera->SetPitch(cameraPitch);
+}
+
+void NclglRenderer::ResetCamera() {
+    cameraPosition = Vector3(0, 0, 10);
+    cameraYaw = 0.0f;
+    cameraPitch = 0.0f;
+
+    if (camera) {
+        camera->SetPosition(cameraPosition);
+        camera->SetYaw(cameraYaw);
+        camera->SetPitch(cameraPitch);
+    }
+}
+
+// ============================================================================
+// COORDINATE AXES RENDERING
+// ============================================================================
+
+void NclglRenderer::InitCoordinateAxes() {
+    if (axesReady) return;
+
+    std::cout << "[Axes] Initializing coordinate axes...\n";
+
+    // Vertex data: position (3 floats) + color (3 floats) for each vertex
+    // X-axis: Red, Y-axis: Green, Z-axis: Blue
+    float axesData[] = {
+        // X-axis (red)
+        0.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f,
+        5.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f,
+        // Y-axis (green)
+        0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f,
+        0.0f, 5.0f, 0.0f,  0.0f, 1.0f, 0.0f,
+        // Z-axis (blue)
+        0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f,
+        0.0f, 0.0f, 5.0f,  0.0f, 0.0f, 1.0f,
+    };
+
+    glGenVertexArrays(1, &axesVAO);
+    glGenBuffers(1, &axesVBO);
+
+    glBindVertexArray(axesVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, axesVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(axesData), axesData, GL_STATIC_DRAW);
+
+    // Position attribute
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+
+    // Color attribute
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+
+    glBindVertexArray(0);
+
+    // Try to load axes shader (simple vertex color shader)
+    // We'll reuse the basic shader if available, or work without axes rendering
+    axesShader = new Shader("AxisVert.glsl", "AxisFrag.glsl");
+    if (!axesShader->LoadSuccess()) {
+        std::cout << "[Axes] Warning: Could not load axis shaders, trying basic shaders...\n";
+        delete axesShader;
+        axesShader = new Shader("BasicVert.glsl", "BasicFrag.glsl");
+        if (!axesShader->LoadSuccess()) {
+            std::cout << "[Axes] Warning: No suitable shader found, axes will not render\n";
+            delete axesShader;
+            axesShader = nullptr;
+            axesReady = false;
+            glDeleteVertexArrays(1, &axesVAO);
+            glDeleteBuffers(1, &axesVBO);
+            axesVAO = 0;
+            axesVBO = 0;
+            return;
+        } else {
+            // BasicShader loaded, but verify it has the right attributes
+            std::cout << "[Axes] Using BasicShader for axes (may have different attribute layout)\n";
+        }
+    }
+
+    axesReady = true;
+    std::cout << "[Axes] Coordinate axes initialized successfully\n";
+    CHECK_GL_ERROR("Init coordinate axes");
+}
+
+void NclglRenderer::DestroyCoordinateAxes() {
+    if (axesVAO) {
+        glDeleteVertexArrays(1, &axesVAO);
+        axesVAO = 0;
+    }
+    if (axesVBO) {
+        glDeleteBuffers(1, &axesVBO);
+        axesVBO = 0;
+    }
+    axesReady = false;
+}
+
+void NclglRenderer::RenderCoordinateAxes() {
+    if (!axesReady || !axesShader || axesVAO == 0) return;
+
+    // Save current state
+    GLint oldProgram;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
+
+    GLfloat oldLineWidth;
+    glGetFloatv(GL_LINE_WIDTH, &oldLineWidth);
+
+    // Set line width for axes
+    glLineWidth(2.0f);
+
+    // Use shader and set uniforms
+    BindShader(axesShader);
+    glUniformMatrix4fv(glGetUniformLocation(axesShader->GetProgram(), "projMatrix"), 1, false, (float*)&projMatrix);
+    glUniformMatrix4fv(glGetUniformLocation(axesShader->GetProgram(), "viewMatrix"), 1, false, (float*)&viewMatrix);
+
+    Matrix4 axesModel;  // Identity matrix at origin
+    glUniformMatrix4fv(glGetUniformLocation(axesShader->GetProgram(), "modelMatrix"), 1, false, (float*)&axesModel);
+
+    // Draw axes
+    glBindVertexArray(axesVAO);
+    glDrawArrays(GL_LINES, 0, 6);  // 3 axes * 2 vertices each
+    glBindVertexArray(0);
+
+    // Restore line width
+    glLineWidth(oldLineWidth);
+
+    // Restore previous program (if we want to be extra safe)
+    if (oldProgram) {
+        glUseProgram(oldProgram);
+    }
+
+    CHECK_GL_ERROR("Render coordinate axes");
 }
 

@@ -63,7 +63,17 @@ int main() {
         std::cout << "[Step 5] Entering main loop...\n";
         std::cout << "=========================================\n";
         std::cout << "RENDERING BLUE ROTATING CUBE\n";
-        std::cout << "Press ESC to exit\n";
+        std::cout << "=========================================\n";
+        std::cout << "Controls:\n";
+        std::cout << "  [F1] Toggle Wireframe/Solid mode\n";
+        std::cout << "  [F2] Toggle Depth Test ON/OFF\n";
+        std::cout << "  [F3] Cycle Cull Face (OFF/BACK/FRONT)\n";
+        std::cout << "  [F4] Toggle FPS display in title\n";
+        std::cout << "  [W/A/S/D] Camera movement\n";
+        std::cout << "  [Space/Ctrl] Camera up/down\n";
+        std::cout << "  [Arrow Keys] Camera rotation\n";
+        std::cout << "  [R] Reset camera position\n";
+        std::cout << "  [ESC] Exit program\n";
         std::cout << "=========================================\n";
 
         while (w.UpdateWindow()) {
