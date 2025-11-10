@@ -16,6 +16,11 @@ public:
 protected:
     void InitGL();
     void LoadAssets();
+    void InitMinimalTrianglePipeline();
+    void DestroyMinimalTrianglePipeline();
+    void RenderMinimalTriangle();
+    void PerformRenderSelfCheck();
+    void CompletePostContextInit();
 
     Window& window;
     Camera* camera;
@@ -27,4 +32,11 @@ protected:
     Matrix4 modelMatrix;
 
     float   rotation;
+
+    bool    useMinimalPipeline;
+    bool    minimalPipelineReady;
+    bool    pendingPostInit;
+    GLuint  minimalProgram;
+    GLuint  minimalVAO;
+    GLuint  minimalVBO;
 };

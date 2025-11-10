@@ -15,6 +15,8 @@ _-_-_-_-_-_-_-""  ""
 #include "OGLRenderer.h"
 #include "Shader.h"
 #include <algorithm>
+#include <iomanip>
+#include <sstream>
 
 using std::string;
 
@@ -134,21 +136,44 @@ OGLRenderer::OGLRenderer(Window &window)	{
 	//If we get this far, everything's going well!
 
 #ifdef OPENGL_DEBUGGING
-	glDebugMessageCallbackARB(&OGLRenderer::DebugCallback, NULL);
-	glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS_ARB);
+	auto debugMessageCallback = reinterpret_cast<PFNGLDEBUGMESSAGECALLBACKPROC>(wglGetProcAddress("glDebugMessageCallback"));
+	if (!debugMessageCallback) {
+		debugMessageCallback = reinterpret_cast<PFNGLDEBUGMESSAGECALLBACKPROC>(wglGetProcAddress("glDebugMessageCallbackARB"));
+	}
+	auto debugMessageControl = reinterpret_cast<PFNGLDEBUGMESSAGECONTROLPROC>(wglGetProcAddress("glDebugMessageControl"));
+	if (!debugMessageControl) {
+		debugMessageControl = reinterpret_cast<PFNGLDEBUGMESSAGECONTROLPROC>(wglGetProcAddress("glDebugMessageControlARB"));
+	}
+
+	if (debugMessageCallback) {
+		glEnable(GL_DEBUG_OUTPUT);
+		glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+		debugMessageCallback(&OGLRenderer::DebugCallback, NULL);
+		if (debugMessageControl) {
+			debugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, nullptr, GL_TRUE);
+		}
+		std::cout << "[OGLRenderer] OpenGL debug output enabled." << std::endl;
+	}
+	else {
+		std::cout << "[OGLRenderer] OpenGL debug output not available on this context." << std::endl;
+	}
 #endif
 
 	glClearColor(0.2f,0.2f,0.2f,1.0f);			//When we clear the screen, we want it to be dark grey
 
 	currentShader = 0;							//0 is the 'null' object name for skeletonShader programs...
 
+	CheckAndLogGLErrors("OGLRenderer::OGLRenderer - post context initialisation");
+
 	window.SetRenderer(this);					//Tell our window about the new renderer! (Which will in turn resize the renderer window to fit...)
+	init = true;
 }
 
 /*
 Destructor. Deletes the default skeletonShader, and the OpenGL rendering context.
 */
 OGLRenderer::~OGLRenderer(void)	{
+	CheckAndLogGLErrors("OGLRenderer::~OGLRenderer - before context delete");
 	wglDeleteContext(renderContext);
 }
 
@@ -169,6 +194,7 @@ void OGLRenderer::Resize(int x, int y)	{
 	width	= std::max(x,1);	
 	height	= std::max(y,1);
 	glViewport(0,0,width,height);
+	CheckAndLogGLErrors("OGLRenderer::Resize");
 }
 
 /*
@@ -217,44 +243,80 @@ void OGLRenderer::BindShader(Shader*s) {
 	glUseProgram(s->GetProgram());
 }
 
+void OGLRenderer::CheckAndLogGLErrors(const std::string& stage) {
+	GLenum error = GL_NO_ERROR;
+	bool hadError = false;
+	while ((error = glGetError()) != GL_NO_ERROR) {
+		hadError = true;
+		std::ostringstream oss;
+		oss << "[OpenGL] Stage=" << stage << " code=0x" << std::hex << std::uppercase << error
+			<< " (" << GLErrorToString(error) << ")";
+		std::cout << oss.str() << std::endl;
+	}
+	if (!hadError) {
+		std::cout << "[OpenGL] Stage=" << stage << " code=GL_NO_ERROR" << std::endl;
+	}
+}
+
+const char* OGLRenderer::GLErrorToString(GLenum errorCode) {
+	switch (errorCode) {
+	case GL_NO_ERROR:
+		return "GL_NO_ERROR";
+	case GL_INVALID_ENUM:
+		return "GL_INVALID_ENUM";
+	case GL_INVALID_VALUE:
+		return "GL_INVALID_VALUE";
+	case GL_INVALID_OPERATION:
+		return "GL_INVALID_OPERATION";
+	case GL_INVALID_FRAMEBUFFER_OPERATION:
+		return "GL_INVALID_FRAMEBUFFER_OPERATION";
+	case GL_OUT_OF_MEMORY:
+		return "GL_OUT_OF_MEMORY";
+	default:
+		return "Unknown";
+	}
+}
+
 #ifdef OPENGL_DEBUGGING
-void OGLRenderer::DebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar* message, const void* userParam)	{
-		string sourceName;
-		string typeName;
-		string severityName;
-
-		if (type == GL_DEBUG_TYPE_OTHER_ARB) {
-			return;
-		}
-
-		switch(source) {
-			case GL_DEBUG_SOURCE_API_ARB			: sourceName = "Source(OpenGL)"			;break;
-			case GL_DEBUG_SOURCE_WINDOW_SYSTEM_ARB	: sourceName = "Source(Window System)"	;break;
-			case GL_DEBUG_SOURCE_SHADER_COMPILER_ARB: sourceName = "Source(Shader Compiler)";break;
-			case GL_DEBUG_SOURCE_THIRD_PARTY_ARB	: sourceName = "Source(Third Party)"	;break;
-			case GL_DEBUG_SOURCE_APPLICATION_ARB	: sourceName = "Source(Application)"	;break;
-			case GL_DEBUG_SOURCE_OTHER_ARB			: sourceName = "Source(Other)"			;break;
-		}
-
-		switch(type) {
-			case GL_DEBUG_TYPE_ERROR_ARB				: typeName = "Type(Error)"					;break;
-			case GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR_ARB	: typeName = "Type(Deprecated Behaviour)"	;break;
-			case GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR_ARB	: typeName = "Type(Undefined Behaviour)"	;break;
-			case GL_DEBUG_TYPE_PORTABILITY_ARB			: typeName = "Type(Portability)"			;break;
-			case GL_DEBUG_TYPE_PERFORMANCE_ARB			: typeName = "Type(Performance)"			;break;
-			case GL_DEBUG_TYPE_OTHER_ARB				: typeName = "Type(Other)"					;break;
-			default: {
-				return;
-			}
-		}
-
-		switch(severity) {
-			case GL_DEBUG_SEVERITY_HIGH_ARB		: severityName = "Priority(High)"		;break;
-			case GL_DEBUG_SEVERITY_MEDIUM_ARB	: severityName = "Priority(Medium)"		;break;
-			case GL_DEBUG_SEVERITY_LOW_ARB		: severityName = "Priority(Low)"		;break;
-		}
-
-		std::cout << "OpenGL Debug Output: " + sourceName + ", " + typeName + ", " + severityName + ", " + string(message) << "\n";
+void OGLRenderer::DebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar* message, const void* userParam)   {
+        auto SourceToString = [](GLenum src) {
+                switch (src) {
+                case GL_DEBUG_SOURCE_API_ARB: return "API";
+                case GL_DEBUG_SOURCE_WINDOW_SYSTEM_ARB: return "WindowSystem";
+                case GL_DEBUG_SOURCE_SHADER_COMPILER_ARB: return "ShaderCompiler";
+                case GL_DEBUG_SOURCE_THIRD_PARTY_ARB: return "ThirdParty";
+                case GL_DEBUG_SOURCE_APPLICATION_ARB: return "Application";
+                case GL_DEBUG_SOURCE_OTHER_ARB: return "Other";
+                default: return "Unknown";
+                }
+        };
+        auto TypeToString = [](GLenum t) {
+                switch (t) {
+                case GL_DEBUG_TYPE_ERROR_ARB: return "Error";
+                case GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR_ARB: return "Deprecated";
+                case GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR_ARB: return "Undefined";
+                case GL_DEBUG_TYPE_PORTABILITY_ARB: return "Portability";
+                case GL_DEBUG_TYPE_PERFORMANCE_ARB: return "Performance";
+                case GL_DEBUG_TYPE_OTHER_ARB: return "Other";
+                default: return "Unknown";
+                }
+        };
+        auto SeverityToString = [](GLenum s) {
+                switch (s) {
+                case GL_DEBUG_SEVERITY_HIGH_ARB: return "HIGH";
+                case GL_DEBUG_SEVERITY_MEDIUM_ARB: return "MEDIUM";
+                case GL_DEBUG_SEVERITY_LOW_ARB: return "LOW";
+                default: return "UNKNOWN";
+                }
+        };
+        std::ostringstream oss;
+        oss << "[OpenGL Debug] id=" << id
+            << " severity=" << SeverityToString(severity) << "(0x" << std::hex << severity << ")"
+            << " type=" << TypeToString(type) << "(0x" << std::hex << type << ")"
+            << " source=" << SourceToString(source) << "(0x" << std::hex << source << ")"
+            << " message=" << message;
+        oss << std::dec;
+        std::cout << oss.str() << std::endl;
 }
 #endif
 

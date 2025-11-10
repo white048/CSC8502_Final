@@ -2,6 +2,10 @@
 
 #include <stdexcept>
 #include <algorithm>
+#include <array>
+#include <iostream>
+#include <sstream>
+#include <string>
 #include <vector>
 #include <glad.h>
 
@@ -21,12 +25,17 @@ NclglRenderer::NclglRenderer(Window& parent)
     , projMatrix()
     , viewMatrix()
     , modelMatrix()
-    , rotation(0.0f) {
-    //InitGL();
-    LoadAssets();
+    , rotation(0.0f)
+    , useMinimalPipeline(true)
+    , minimalPipelineReady(false)
+    , pendingPostInit(true)
+    , minimalProgram(0)
+    , minimalVAO(0)
+    , minimalVBO(0) {
 }
 
 NclglRenderer::~NclglRenderer(void) {
+    DestroyMinimalTrianglePipeline();
     delete mesh;
     delete shader;
     delete camera;
@@ -44,6 +53,69 @@ NclglRenderer::~NclglRenderer(void) {
 //
 //    glClearColor(0.20f, 0.25f, 0.30f, 1.0f);
 //}
+
+namespace {
+
+void LabelGLObject(GLenum type, GLuint name, const std::string& label) {
+    if (glObjectLabel) {
+        glObjectLabel(type, name, static_cast<GLsizei>(label.size()), label.c_str());
+    }
+}
+
+GLuint CompileInlineShader(GLenum stage, const char* source, const std::string& label) {
+    GLuint shader = glCreateShader(stage);
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+
+    GLint status = GL_FALSE;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+    if (status != GL_TRUE) {
+        GLint logLength = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLength);
+        std::string info(std::max(logLength, 1));
+        if (logLength > 0) {
+            glGetShaderInfoLog(shader, logLength, nullptr, info.data());
+        }
+        std::stringstream ss;
+        ss << "[MinimalShader] Compile failure in '" << label << "'
+" << info;
+        std::cerr << ss.str() << std::endl;
+        glDeleteShader(shader);
+        throw std::runtime_error(ss.str());
+    }
+
+    LabelGLObject(GL_SHADER, shader, label);
+    return shader;
+}
+
+GLuint LinkInlineProgram(GLuint vs, GLuint fs, const std::string& label) {
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glLinkProgram(program);
+
+    GLint status = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &status);
+    if (status != GL_TRUE) {
+        GLint logLength = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &logLength);
+        std::string info(std::max(logLength, 1));
+        if (logLength > 0) {
+            glGetProgramInfoLog(program, logLength, nullptr, info.data());
+        }
+        std::stringstream ss;
+        ss << "[MinimalShader] Link failure for program '" << label << "'
+" << info;
+        std::cerr << ss.str() << std::endl;
+        glDeleteProgram(program);
+        throw std::runtime_error(ss.str());
+    }
+
+    LabelGLObject(GL_PROGRAM, program, label);
+    return program;
+}
+
+}
 
 // 使用 Mesh::MeshFromVectors 构建一个最小的双三角形四边形
 static Mesh* BuildQuadWithMeshFromVectors() {
@@ -123,9 +195,26 @@ void NclglRenderer::LoadAssets() {
     viewMatrix = camera->BuildViewMatrix();
     modelMatrix = Matrix4(); // 单位矩阵
     rotation = 0.0f;
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glClearColor(0.12f, 0.12f, 0.12f, 1.0f);
+
+    OGLRenderer::CheckAndLogGLErrors("NclglRenderer::LoadAssets");
 }
 
+
 void NclglRenderer::UpdateScene(float msec) {
+    if (pendingPostInit) {
+        CompletePostContextInit();
+    }
+
+    if (!camera) {
+        return;
+    }
+
     camera->UpdateCamera(msec);
     viewMatrix = camera->BuildViewMatrix();
 
@@ -134,21 +223,249 @@ void NclglRenderer::UpdateScene(float msec) {
 }
 
 void NclglRenderer::RenderScene() {
+    if (pendingPostInit) {
+        CompletePostContextInit();
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, width, height);
+    glClearColor(0.12f, 0.12f, 0.12f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    const GLuint prog = shader->GetProgram();
-    glUseProgram(prog);
+    const bool fullPipelineReady = !useMinimalPipeline && shader && mesh && shader->LoadSuccess();
 
-    const GLint locP = glGetUniformLocation(prog, "projMatrix");
-    const GLint locV = glGetUniformLocation(prog, "viewMatrix");
-    const GLint locM = glGetUniformLocation(prog, "modelMatrix");
+    if (fullPipelineReady) {
+        const GLuint prog = shader->GetProgram();
+        glUseProgram(prog);
 
-    glUniformMatrix4fv(locP, 1, GL_FALSE, (float*)&projMatrix);
-    glUniformMatrix4fv(locV, 1, GL_FALSE, (float*)&viewMatrix);
-    glUniformMatrix4fv(locM, 1, GL_FALSE, (float*)&modelMatrix);
+        const GLint locP = glGetUniformLocation(prog, "projMatrix");
+        const GLint locV = glGetUniformLocation(prog, "viewMatrix");
+        const GLint locM = glGetUniformLocation(prog, "modelMatrix");
 
-    mesh->Draw();
+        if (locP >= 0) {
+            glUniformMatrix4fv(locP, 1, GL_FALSE, (float*)&projMatrix);
+        }
+        if (locV >= 0) {
+            glUniformMatrix4fv(locV, 1, GL_FALSE, (float*)&viewMatrix);
+        }
+        if (locM >= 0) {
+            glUniformMatrix4fv(locM, 1, GL_FALSE, (float*)&modelMatrix);
+        }
 
-    glUseProgram(0);
+        mesh->Draw();
+
+        glUseProgram(0);
+    }
+    else {
+        useMinimalPipeline = true;
+        RenderMinimalTriangle();
+    }
+
     SwapBuffers();
+    OGLRenderer::CheckAndLogGLErrors("NclglRenderer::RenderScene");
 }
+
+void NclglRenderer::InitMinimalTrianglePipeline() {
+    if (!glGenVertexArrays || !glCreateProgram) {
+        throw std::runtime_error("OpenGL function pointers not initialised for minimal pipeline.");
+    }
+    static const char* kMinimalVS = R"(#version 330 core
+layout(location = 0) in vec2 inPos;
+layout(location = 1) in vec3 inColor;
+out vec3 vColor;
+void main() {
+    gl_Position = vec4(inPos, 0.0, 1.0);
+    vColor = inColor;
+}
+)";
+    static const char* kMinimalFS = R"(#version 330 core
+in vec3 vColor;
+out vec4 fragColor;
+void main() {
+    fragColor = vec4(vColor, 1.0);
+}
+)";
+
+    GLuint vs = CompileInlineShader(GL_VERTEX_SHADER, kMinimalVS, "MinimalTriangleVS");
+    GLuint fs = CompileInlineShader(GL_FRAGMENT_SHADER, kMinimalFS, "MinimalTriangleFS");
+    minimalProgram = LinkInlineProgram(vs, fs, "MinimalTriangleProgram");
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+
+    glGenVertexArrays(1, &minimalVAO);
+    glGenBuffers(1, &minimalVBO);
+
+    const std::array<float, 15> vertices = {
+        -0.6f, -0.6f, 1.0f, 0.0f, 0.0f,
+         0.6f, -0.6f, 0.0f, 1.0f, 0.0f,
+         0.0f,  0.6f, 0.0f, 0.0f, 1.0f
+    };
+
+    glBindVertexArray(minimalVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, minimalVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), reinterpret_cast<void*>(0));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), reinterpret_cast<void*>(2 * sizeof(float)));
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+
+    LabelGLObject(GL_VERTEX_ARRAY, minimalVAO, "MinimalTriangleVAO");
+    LabelGLObject(GL_BUFFER, minimalVBO, "MinimalTriangleVBO");
+
+    minimalPipelineReady = true;
+    OGLRenderer::CheckAndLogGLErrors("NclglRenderer::InitMinimalTrianglePipeline");
+}
+
+void NclglRenderer::DestroyMinimalTrianglePipeline() {
+    if (minimalVBO) {
+        glDeleteBuffers(1, &minimalVBO);
+        minimalVBO = 0;
+    }
+    if (minimalVAO) {
+        glDeleteVertexArrays(1, &minimalVAO);
+        minimalVAO = 0;
+    }
+    if (minimalProgram) {
+        glDeleteProgram(minimalProgram);
+        minimalProgram = 0;
+    }
+    minimalPipelineReady = false;
+}
+
+void NclglRenderer::RenderMinimalTriangle() {
+    if (!minimalPipelineReady) {
+        std::cerr << "[Renderer] Minimal pipeline requested but not initialised." << "\n";
+        return;
+    }
+    glUseProgram(minimalProgram);
+    glBindVertexArray(minimalVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glUseProgram(0);
+}
+
+void NclglRenderer::PerformRenderSelfCheck() {
+    std::cout << "[Renderer::SelfCheck] ------------------------------" << std::endl;
+    const GLubyte* version = glGetString(GL_VERSION);
+    const GLubyte* renderer = glGetString(GL_RENDERER);
+    const GLubyte* vendor = glGetString(GL_VENDOR);
+    const GLubyte* glsl = glGetString(GL_SHADING_LANGUAGE_VERSION);
+    if (version) {
+        std::cout << "[Renderer::SelfCheck] GL_VERSION            : " << version << std::endl;
+    }
+    if (renderer) {
+        std::cout << "[Renderer::SelfCheck] GL_RENDERER           : " << renderer << std::endl;
+    }
+    if (vendor) {
+        std::cout << "[Renderer::SelfCheck] GL_VENDOR             : " << vendor << std::endl;
+    }
+    if (glsl) {
+        std::cout << "[Renderer::SelfCheck] GLSL_VERSION          : " << glsl << std::endl;
+    }
+
+    GLint major = 0, minor = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    glGetIntegerv(GL_MINOR_VERSION, &minor);
+    std::cout << "[Renderer::SelfCheck] GL_VERSION_MAJOR/MINOR : " << major << "." << minor << std::endl;
+
+    GLint numExtensions = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &numExtensions);
+    std::cout << "[Renderer::SelfCheck] GL_NUM_EXTENSIONS      : " << numExtensions << std::endl;
+
+    const bool hasIsProgram = glIsProgram != nullptr;
+    const bool hasIsVertexArray = glIsVertexArray != nullptr;
+    const bool hasIsBuffer = glIsBuffer != nullptr;
+
+    std::cout << "[Renderer::SelfCheck] Minimal pipeline ready : " << (minimalPipelineReady ? "YES" : "NO")
+              << ", program=" << minimalProgram << ", isProgram=" << (minimalProgram && hasIsProgram ? glIsProgram(minimalProgram) : 0) << std::endl;
+    std::cout << "[Renderer::SelfCheck] Minimal VAO/ VBO       : "
+              << (minimalVAO && hasIsVertexArray ? glIsVertexArray(minimalVAO) : 0) << " / "
+              << (minimalVBO && hasIsBuffer ? glIsBuffer(minimalVBO) : 0) << std::endl;
+
+    if (shader) {
+        const GLuint prog = shader->GetProgram();
+        const bool programValid = hasIsProgram ? (glIsProgram(prog) == GL_TRUE) : false;
+        std::cout << "[Renderer::SelfCheck] Main shader program    : " << prog
+                  << ", LoadSuccess=" << shader->LoadSuccess()
+                  << ", glIsProgram=" << programValid << std::endl;
+        if (programValid) {
+            const GLint locProj = glGetUniformLocation(prog, "projMatrix");
+            const GLint locView = glGetUniformLocation(prog, "viewMatrix");
+            const GLint locModel = glGetUniformLocation(prog, "modelMatrix");
+            std::cout << "[Renderer::SelfCheck] Uniform locations    : proj=" << locProj
+                      << ", view=" << locView << ", model=" << locModel << std::endl;
+        }
+    }
+    else {
+        std::cout << "[Renderer::SelfCheck] Main shader program    : (null)" << std::endl;
+    }
+
+    if (mesh) {
+        std::cout << "[Renderer::SelfCheck] Mesh pointer          : valid" << std::endl;
+    }
+    else {
+        std::cout << "[Renderer::SelfCheck] Mesh pointer          : null" << std::endl;
+    }
+
+    GLint drawFBO = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFBO);
+    std::cout << "[Renderer::SelfCheck] Draw framebuffer       : " << drawFBO << std::endl;
+
+    GLint viewport[4] = {};
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    std::cout << "[Renderer::SelfCheck] Viewport               : "
+              << viewport[0] << ", " << viewport[1] << " -> " << viewport[2] << "x" << viewport[3] << std::endl;
+
+    GLfloat clearColor[4] = {};
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
+    std::cout << "[Renderer::SelfCheck] ClearColor             : "
+              << clearColor[0] << ", " << clearColor[1] << ", " << clearColor[2] << ", " << clearColor[3] << std::endl;
+
+    const GLboolean depthTest = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean cullFace = glIsEnabled(GL_CULL_FACE);
+    std::cout << "[Renderer::SelfCheck] DepthTest/CullFace     : "
+              << (depthTest ? "ON" : "OFF") << " / " << (cullFace ? "ON" : "OFF") << std::endl;
+
+    OGLRenderer::CheckAndLogGLErrors("NclglRenderer::PerformRenderSelfCheck");
+}
+
+
+void NclglRenderer::CompletePostContextInit() {
+    if (!pendingPostInit) {
+        return;
+    }
+
+    if (!minimalPipelineReady) {
+        try {
+            if (!glGenVertexArrays || !glCreateProgram) {
+                throw std::runtime_error("OpenGL function pointers not initialised for minimal pipeline.");
+            }
+            InitMinimalTrianglePipeline();
+        }
+        catch (const std::exception& e) {
+            std::cerr << "[Renderer] Minimal triangle pipeline creation failed: " << e.what() << "\n";
+            minimalPipelineReady = false;
+            useMinimalPipeline = true;
+            pendingPostInit = true;
+            return;
+        }
+    }
+
+    if (!shader) {
+        try {
+            LoadAssets();
+            useMinimalPipeline = false;
+        }
+        catch (const std::exception& e) {
+            std::cerr << "[Renderer] LoadAssets() failed: " << e.what() << "\n";
+            std::cerr << "[Renderer] Continuing with minimal triangle pipeline." << "\n";
+            useMinimalPipeline = true;
+        }
+    }
+
+    pendingPostInit = false;
+    PerformRenderSelfCheck();
+}
+
