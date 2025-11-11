@@ -8,6 +8,13 @@
 // Helper macro for checking OpenGL errors
 #define CHECK_GL_ERROR(stage) NclglRenderer::CheckGLError(__FILE__, __LINE__, stage)
 
+// Shading mode enum
+enum class ShadingMode {
+    VertexColor = 0,
+    Textured = 1,
+    Lighting = 2
+};
+
 class NclglRenderer: public OGLRenderer {
 public:
     NclglRenderer(Window& parent);
@@ -44,10 +51,29 @@ protected:
     // FPS display
     void UpdateFPSDisplay(float deltaTime);
 
+    // Material system
+    void CreateProceduralTexture();
+    void LoadPBRTextures();
+    void PrintActiveUniforms(GLuint program);
+    void RenderCubeWithCurrentShader();
+    void RenderSphere();
+
+    // Post-processing
+    void CreatePostProcessFBO();
+
     Window& window;
     Camera* camera;
-    Shader* shader;
-    Mesh* mesh;
+
+    // Multiple shaders for different modes
+    Shader* shader;              // Basic/VertexColor shader
+    Shader* lightingShader;      // Phong lighting shader
+    Shader* texturedShader;      // Textured shader
+    Shader* postProcessShader;   // Post-process shader
+    Shader* pbrShader;           // PBR shader (Cook-Torrance)
+
+    Mesh* mesh;          // Cube mesh
+    Mesh* sphereMesh;    // UV Sphere mesh
+    Mesh* screenQuad;    // For post-processing
 
     Matrix4 projMatrix;
     Matrix4 viewMatrix;
@@ -85,4 +111,37 @@ protected:
     GLuint  axesVBO;
     Shader* axesShader;
     bool    axesReady;
+
+    // Material & Lighting system
+    ShadingMode currentShadingMode;
+    bool    lightingEnabled;
+    float   shininess;
+    Vector3 lightPosition;
+    Vector3 lightColor;
+
+    // Texture system
+    GLuint  proceduralTexture;
+    bool    useTexture;
+    int     textureFilterMode;  // 0=NEAREST, 1=LINEAR
+    int     textureWrapMode;    // 0=REPEAT, 1=CLAMP
+
+    // Post-processing
+    bool    postProcessEnabled;
+    bool    postProcessFBOReady;  // FBO completeness check
+    int     postProcessMode;      // 0=none, 1=grayscale, 2=invert
+    GLuint  postProcessFBO;
+    GLuint  postProcessTexture;
+    GLuint  postProcessDepthRBO;
+
+    // PBR System
+    bool    usePBR;              // Toggle between Phong and PBR
+    bool    useNormalMap;        // Toggle normal mapping
+    bool    useGammaCorrection;  // Toggle gamma correction
+    bool    renderSphere;        // Toggle between Cube and Sphere
+
+    // PBR Textures (Metal053B)
+    GLuint  pbrAlbedoTex;        // sRGB Color map
+    GLuint  pbrNormalTex;        // Tangent-space normal (OpenGL)
+    GLuint  pbrMetalTex;         // Metalness [0,1]
+    GLuint  pbrRoughTex;         // Roughness [0,1]
 };

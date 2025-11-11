@@ -8,7 +8,9 @@
 #include <iomanip>
 #include <string>
 #include <vector>
+#include <cmath>
 #include <glad.h>
+#include <SOIL.h>
 
 // 说明：按你这套 nclgl 的真实接口：
 // - Mesh: MeshFromVectors(...) / LoadFromMeshFile(...)
@@ -16,18 +18,33 @@
 // - Window::GetScreenSize() -> 用 .x/.y 直接取宽高
 // - Matrix4: 默认构造是单位矩阵
 // - 统一 uniform: projMatrix / viewMatrix / modelMatrix
+// - PI 常量由 common.h 提供
+
+// Windows Virtual Key Codes for bracket keys (not in NCLGL enum)
+#ifndef VK_OEM_4
+#define VK_OEM_4 0xDB  // '[' key
+#endif
+#ifndef VK_OEM_6
+#define VK_OEM_6 0xDD  // ']' key
+#endif
 
 NclglRenderer::NclglRenderer(Window& parent)
     : OGLRenderer(parent)
     , window(parent)
     , camera(nullptr)
     , shader(nullptr)
+    , lightingShader(nullptr)
+    , texturedShader(nullptr)
+    , postProcessShader(nullptr)
+    , pbrShader(nullptr)
     , mesh(nullptr)
+    , sphereMesh(nullptr)
+    , screenQuad(nullptr)
     , projMatrix()
     , viewMatrix()
     , modelMatrix()
     , rotation(0.0f)
-    , useMinimalPipeline(true)
+    , useMinimalPipeline(false)   // Default: use full 3D pipeline (not minimal triangle)
     , minimalPipelineReady(false)
     , pendingPostInit(true)
     , minimalProgram(0)
@@ -48,18 +65,80 @@ NclglRenderer::NclglRenderer(Window& parent)
     , axesVAO(0)
     , axesVBO(0)
     , axesShader(nullptr)
-    , axesReady(false) {
+    , axesReady(false)
+    , currentShadingMode(ShadingMode::VertexColor)
+    , lightingEnabled(true)
+    , shininess(32.0f)
+    , lightPosition(3, 4, 2)    // Closer for PBR visibility
+    , lightColor(1, 1, 1)
+    , proceduralTexture(0)
+    , useTexture(true)
+    , textureFilterMode(1)  // LINEAR
+    , textureWrapMode(0)    // REPEAT
+    , postProcessEnabled(false)
+    , postProcessFBOReady(false)
+    , postProcessMode(0)
+    , postProcessFBO(0)
+    , postProcessTexture(0)
+    , postProcessDepthRBO(0)
+    , usePBR(true)               // Default: PBR shading
+    , useNormalMap(true)         // Default: normal mapping ON
+    , useGammaCorrection(true)   // Default: gamma correction ON
+    , renderSphere(true)         // Default: show sphere (not cube)
+    , pbrAlbedoTex(0)
+    , pbrNormalTex(0)
+    , pbrMetalTex(0)
+    , pbrRoughTex(0) {
 }
 
 NclglRenderer::~NclglRenderer(void) {
     DestroyMinimalTrianglePipeline();
     DestroyCoordinateAxes();
+
+    // Delete meshes
     delete mesh;
+    delete sphereMesh;
+    delete screenQuad;
+
+    // Delete shaders
     delete shader;
-    delete camera;
+    delete lightingShader;
+    delete texturedShader;
+    delete postProcessShader;
+    delete pbrShader;
     delete axesShader;
+    delete camera;
+
+    // Delete textures
+    if (proceduralTexture) {
+        glDeleteTextures(1, &proceduralTexture);
+    }
+
+    // Delete PBR textures
+    if (pbrAlbedoTex) glDeleteTextures(1, &pbrAlbedoTex);
+    if (pbrNormalTex) glDeleteTextures(1, &pbrNormalTex);
+    if (pbrMetalTex) glDeleteTextures(1, &pbrMetalTex);
+    if (pbrRoughTex) glDeleteTextures(1, &pbrRoughTex);
+
+    // Delete FBO
+    if (postProcessFBO) {
+        glDeleteFramebuffers(1, &postProcessFBO);
+    }
+    if (postProcessTexture) {
+        glDeleteTextures(1, &postProcessTexture);
+    }
+    if (postProcessDepthRBO) {
+        glDeleteRenderbuffers(1, &postProcessDepthRBO);
+    }
+
     mesh = nullptr;
+    sphereMesh = nullptr;
+    screenQuad = nullptr;
     shader = nullptr;
+    lightingShader = nullptr;
+    texturedShader = nullptr;
+    postProcessShader = nullptr;
+    pbrShader = nullptr;
     camera = nullptr;
 }
 
@@ -134,102 +213,462 @@ GLuint LinkInlineProgram(GLuint vs, GLuint fs, const std::string& label) {
 
 }
 
-// 使用 Mesh::MeshFromVectors 构建一个立方体
+// 使用 Mesh::MeshFromVectors 构建一个立方体（带UV和法线）
 static Mesh* BuildCubeWithMeshFromVectors() {
-    // 立方体的8个顶点位置
-    std::vector<Vector3> positions = {
-        // 前面 (z = 1)
-        Vector3(-1.0f, -1.0f,  1.0f), // 0
-        Vector3( 1.0f, -1.0f,  1.0f), // 1
-        Vector3( 1.0f,  1.0f,  1.0f), // 2
-        Vector3(-1.0f,  1.0f,  1.0f), // 3
-        // 后面 (z = -1)
-        Vector3(-1.0f, -1.0f, -1.0f), // 4
-        Vector3( 1.0f, -1.0f, -1.0f), // 5
-        Vector3( 1.0f,  1.0f, -1.0f), // 6
-        Vector3(-1.0f,  1.0f, -1.0f)  // 7
-    };
-
-    // 颜色（蓝色）
-    std::vector<Vector4> colours(8, Vector4(0.0f, 0.0f, 1.0f, 1.0f));
-
-    // UV（可选）
-    std::vector<Vector2> tex(8, Vector2(0, 0));
-
-    // 法线/切线/蒙皮数据（本例不用，传空）
+    // 为每个面创建独立的顶点（24个顶点 = 6面 x 4顶点/面）
+    // 这样每个面可以有正确的法线和UV坐标
+    std::vector<Vector3> positions;
+    std::vector<Vector4> colours;
+    std::vector<Vector2> texCoords;
     std::vector<Vector3> normals;
+    std::vector<unsigned int> indices;
+
+    // 前面 (Z+)
+    positions.push_back(Vector3(-1, -1,  1)); colours.push_back(Vector4(0, 0, 1, 1)); texCoords.push_back(Vector2(0, 0)); normals.push_back(Vector3(0, 0, 1));
+    positions.push_back(Vector3( 1, -1,  1)); colours.push_back(Vector4(0, 1, 1, 1)); texCoords.push_back(Vector2(1, 0)); normals.push_back(Vector3(0, 0, 1));
+    positions.push_back(Vector3( 1,  1,  1)); colours.push_back(Vector4(1, 1, 1, 1)); texCoords.push_back(Vector2(1, 1)); normals.push_back(Vector3(0, 0, 1));
+    positions.push_back(Vector3(-1,  1,  1)); colours.push_back(Vector4(0, 1, 0, 1)); texCoords.push_back(Vector2(0, 1)); normals.push_back(Vector3(0, 0, 1));
+    indices.insert(indices.end(), {0, 1, 2, 2, 3, 0});
+
+    // 右面 (X+)
+    positions.push_back(Vector3( 1, -1,  1)); colours.push_back(Vector4(1, 0, 0, 1)); texCoords.push_back(Vector2(0, 0)); normals.push_back(Vector3(1, 0, 0));
+    positions.push_back(Vector3( 1, -1, -1)); colours.push_back(Vector4(1, 0, 1, 1)); texCoords.push_back(Vector2(1, 0)); normals.push_back(Vector3(1, 0, 0));
+    positions.push_back(Vector3( 1,  1, -1)); colours.push_back(Vector4(1, 1, 0, 1)); texCoords.push_back(Vector2(1, 1)); normals.push_back(Vector3(1, 0, 0));
+    positions.push_back(Vector3( 1,  1,  1)); colours.push_back(Vector4(1, 1, 1, 1)); texCoords.push_back(Vector2(0, 1)); normals.push_back(Vector3(1, 0, 0));
+    indices.insert(indices.end(), {4, 5, 6, 6, 7, 4});
+
+    // 后面 (Z-)
+    positions.push_back(Vector3( 1, -1, -1)); colours.push_back(Vector4(1, 0, 0, 1)); texCoords.push_back(Vector2(0, 0)); normals.push_back(Vector3(0, 0, -1));
+    positions.push_back(Vector3(-1, -1, -1)); colours.push_back(Vector4(1, 1, 0, 1)); texCoords.push_back(Vector2(1, 0)); normals.push_back(Vector3(0, 0, -1));
+    positions.push_back(Vector3(-1,  1, -1)); colours.push_back(Vector4(0, 1, 0, 1)); texCoords.push_back(Vector2(1, 1)); normals.push_back(Vector3(0, 0, -1));
+    positions.push_back(Vector3( 1,  1, -1)); colours.push_back(Vector4(1, 1, 1, 1)); texCoords.push_back(Vector2(0, 1)); normals.push_back(Vector3(0, 0, -1));
+    indices.insert(indices.end(), {8, 9, 10, 10, 11, 8});
+
+    // 左面 (X-)
+    positions.push_back(Vector3(-1, -1, -1)); colours.push_back(Vector4(0, 0, 1, 1)); texCoords.push_back(Vector2(0, 0)); normals.push_back(Vector3(-1, 0, 0));
+    positions.push_back(Vector3(-1, -1,  1)); colours.push_back(Vector4(0, 1, 1, 1)); texCoords.push_back(Vector2(1, 0)); normals.push_back(Vector3(-1, 0, 0));
+    positions.push_back(Vector3(-1,  1,  1)); colours.push_back(Vector4(1, 0, 1, 1)); texCoords.push_back(Vector2(1, 1)); normals.push_back(Vector3(-1, 0, 0));
+    positions.push_back(Vector3(-1,  1, -1)); colours.push_back(Vector4(1, 1, 0, 1)); texCoords.push_back(Vector2(0, 1)); normals.push_back(Vector3(-1, 0, 0));
+    indices.insert(indices.end(), {12, 13, 14, 14, 15, 12});
+
+    // 上面 (Y+)
+    positions.push_back(Vector3(-1,  1,  1)); colours.push_back(Vector4(0, 1, 0, 1)); texCoords.push_back(Vector2(0, 0)); normals.push_back(Vector3(0, 1, 0));
+    positions.push_back(Vector3( 1,  1,  1)); colours.push_back(Vector4(1, 1, 0, 1)); texCoords.push_back(Vector2(1, 0)); normals.push_back(Vector3(0, 1, 0));
+    positions.push_back(Vector3( 1,  1, -1)); colours.push_back(Vector4(1, 1, 1, 1)); texCoords.push_back(Vector2(1, 1)); normals.push_back(Vector3(0, 1, 0));
+    positions.push_back(Vector3(-1,  1, -1)); colours.push_back(Vector4(0, 1, 1, 1)); texCoords.push_back(Vector2(0, 1)); normals.push_back(Vector3(0, 1, 0));
+    indices.insert(indices.end(), {16, 17, 18, 18, 19, 16});
+
+    // 下面 (Y-)
+    positions.push_back(Vector3(-1, -1, -1)); colours.push_back(Vector4(0, 0, 1, 1)); texCoords.push_back(Vector2(0, 0)); normals.push_back(Vector3(0, -1, 0));
+    positions.push_back(Vector3( 1, -1, -1)); colours.push_back(Vector4(1, 0, 1, 1)); texCoords.push_back(Vector2(1, 0)); normals.push_back(Vector3(0, -1, 0));
+    positions.push_back(Vector3( 1, -1,  1)); colours.push_back(Vector4(1, 0, 0, 1)); texCoords.push_back(Vector2(1, 1)); normals.push_back(Vector3(0, -1, 0));
+    positions.push_back(Vector3(-1, -1,  1)); colours.push_back(Vector4(0, 0, 0, 1)); texCoords.push_back(Vector2(0, 1)); normals.push_back(Vector3(0, -1, 0));
+    indices.insert(indices.end(), {20, 21, 22, 22, 23, 20});
+
+    // 空的切线和蒙皮数据
     std::vector<Vector4> tangents;
     std::vector<Vector4> skinWeights;
     std::vector<Vector4i> skinIndices;
 
-    // 索引（12个三角形，每个面2个三角形）
-    std::vector<unsigned int> indices = {
-        // 前面
-        0, 1, 2,  2, 3, 0,
-        // 右面
-        1, 5, 6,  6, 2, 1,
-        // 后面
-        5, 4, 7,  7, 6, 5,
-        // 左面
-        4, 0, 3,  3, 7, 4,
-        // 上面
-        3, 2, 6,  6, 7, 3,
-        // 下面
-        4, 5, 1,  1, 0, 4
-    };
-
     // 一个子网格，绘制所有索引
     Mesh::SubMesh sm;
-    sm.start = 0; sm.count = (int)indices.size(); sm.base = 0;
+    sm.start = 0;
+    sm.count = (int)indices.size();
+    sm.base = 0;
     std::vector<Mesh::SubMesh> layers = { sm };
 
     // 构建 Mesh
     return Mesh::MeshFromVectors(
-        positions, colours, tex, normals, tangents, skinWeights, skinIndices,
+        positions, colours, texCoords, normals, tangents, skinWeights, skinIndices,
         indices, layers
     );
 }
 
-void NclglRenderer::LoadAssets() {
-    // 1) 相机
-    camera = new Camera(0.0f, 0.0f, Vector3(0, 0, 8));
+// ============================================================================
+// UV SPHERE GENERATION (lat x lon tessellation)
+// ============================================================================
+static Mesh* BuildUVSphere(int latitudes, int longitudes, float radius = 1.0f) {
+    std::vector<Vector3> positions;
+    std::vector<Vector4> colours;
+    std::vector<Vector2> texCoords;
+    std::vector<Vector3> normals;
+    std::vector<Vector4> tangents;
+    std::vector<unsigned int> indices;
 
-    // 2) Shader
-    const char* vertPath = "BasicVert.glsl";
-    const char* fragPath = "BasicFrag.glsl";
+    // Generate vertices
+    for (int lat = 0; lat <= latitudes; ++lat) {
+        float theta = lat * PI / latitudes;  // 0 to PI
+        float sinTheta = sinf(theta);
+        float cosTheta = cosf(theta);
 
-    shader = new Shader(vertPath, fragPath);
+        for (int lon = 0; lon <= longitudes; ++lon) {
+            float phi = lon * 2.0f * PI / longitudes;  // 0 to 2PI
+            float sinPhi = sinf(phi);
+            float cosPhi = cosf(phi);
 
-    if (!shader->LoadSuccess()) {
-        // 我们可以添加更多调试信息
-        std::string errorMsg = "Shader load failed!\nVert: ";
-        errorMsg += vertPath;
-        errorMsg += "\nFrag: ";
-        errorMsg += fragPath;
-        throw std::runtime_error(errorMsg);
+            // Position (spherical coordinates)
+            float x = cosPhi * sinTheta;
+            float y = cosTheta;
+            float z = sinPhi * sinTheta;
+
+            positions.push_back(Vector3(x * radius, y * radius, z * radius));
+
+            // Normal (same as normalized position for unit sphere)
+            normals.push_back(Vector3(x, y, z));
+
+            // UV coordinates
+            float u = (float)lon / longitudes;
+            float v = (float)lat / latitudes;
+            texCoords.push_back(Vector2(u, v));
+
+            // Tangent (direction of increasing longitude)
+            // T = d(position)/d(phi) = (-sin(phi), 0, cos(phi)) * sin(theta)
+            float tx = -sinPhi * sinTheta;
+            float ty = 0.0f;
+            float tz = cosPhi * sinTheta;
+            float tLen = sqrtf(tx*tx + ty*ty + tz*tz);
+            if (tLen > 0.0001f) {
+                tx /= tLen;
+                ty /= tLen;
+                tz /= tLen;
+            }
+            // w = 1.0 for right-handed TBN (bitangent = cross(N, T))
+            tangents.push_back(Vector4(tx, ty, tz, 1.0f));
+
+            // Color (gradient based on height for visual interest)
+            float colorVal = (y + 1.0f) * 0.5f; // 0 to 1
+            colours.push_back(Vector4(colorVal, 0.7f, 1.0f - colorVal, 1.0f));
+        }
     }
 
-    // 3) Mesh：用自建 Cube
-    mesh = BuildCubeWithMeshFromVectors();
+    // Generate indices (two triangles per quad)
+    for (int lat = 0; lat < latitudes; ++lat) {
+        for (int lon = 0; lon < longitudes; ++lon) {
+            int first = (lat * (longitudes + 1)) + lon;
+            int second = first + longitudes + 1;
 
-    // 4) 矩阵（用当前窗口大小计算纵横比）
+            // Triangle 1
+            indices.push_back(first);
+            indices.push_back(second);
+            indices.push_back(first + 1);
+
+            // Triangle 2
+            indices.push_back(second);
+            indices.push_back(second + 1);
+            indices.push_back(first + 1);
+        }
+    }
+
+    // Empty skin data
+    std::vector<Vector4> skinWeights;
+    std::vector<Vector4i> skinIndices;
+
+    // Single submesh
+    Mesh::SubMesh sm;
+    sm.start = 0;
+    sm.count = (int)indices.size();
+    sm.base = 0;
+    std::vector<Mesh::SubMesh> layers = { sm };
+
+    return Mesh::MeshFromVectors(
+        positions, colours, texCoords, normals, tangents,
+        skinWeights, skinIndices, indices, layers
+    );
+}
+
+// Create a screen-space quad for post-processing
+static Mesh* BuildScreenQuad() {
+    std::vector<Vector3> positions = {
+        Vector3(-1, -1, 0), Vector3(1, -1, 0),
+        Vector3(1, 1, 0), Vector3(-1, 1, 0)
+    };
+    std::vector<Vector4> colours(4, Vector4(1, 1, 1, 1));
+    std::vector<Vector2> texCoords = {
+        Vector2(0, 0), Vector2(1, 0),
+        Vector2(1, 1), Vector2(0, 1)
+    };
+    std::vector<Vector3> normals;
+    std::vector<Vector4> tangents;
+    std::vector<Vector4> skinWeights;
+    std::vector<Vector4i> skinIndices;
+    std::vector<unsigned int> indices = {0, 1, 2, 2, 3, 0};
+
+    Mesh::SubMesh sm;
+    sm.start = 0; sm.count = 6; sm.base = 0;
+    std::vector<Mesh::SubMesh> layers = { sm };
+
+    return Mesh::MeshFromVectors(
+        positions, colours, texCoords, normals, tangents,
+        skinWeights, skinIndices, indices, layers
+    );
+}
+
+void NclglRenderer::CreateProceduralTexture() {
+    // Generate checkerboard texture
+    const int texWidth = 64;
+    const int texHeight = 64;
+    const int checkerSize = 8;
+    std::vector<unsigned char> data(texWidth * texHeight * 3);
+
+    for (int y = 0; y < texHeight; ++y) {
+        for (int x = 0; x < texWidth; ++x) {
+            bool isWhite = ((x / checkerSize) + (y / checkerSize)) % 2 == 0;
+            unsigned char color = isWhite ? 255 : 64;
+            int idx = (y * texWidth + x) * 3;
+            data[idx] = color;
+            data[idx + 1] = color;
+            data[idx + 2] = color;
+        }
+    }
+
+    glGenTextures(1, &proceduralTexture);
+    glBindTexture(GL_TEXTURE_2D, proceduralTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, texWidth, texHeight, 0,
+                 GL_RGB, GL_UNSIGNED_BYTE, data.data());
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    std::cout << "[Texture] Procedural checkerboard created (64x64)\n";
+}
+
+// ============================================================================
+// TEXTURE LOADING HELPER (with proper format handling for single-channel textures)
+// ============================================================================
+
+static GLuint LoadTextureFromFile(const std::string& path, bool useSRGB = false) {
+    GLuint texID = 0;
+    int width, height, channels;
+
+    // Load image data with SOIL (auto-detect channels)
+    unsigned char* data = SOIL_load_image(path.c_str(), &width, &height, &channels, SOIL_LOAD_AUTO);
+
+    if (!data) {
+        std::cerr << "  [FAIL] " << path << " - " << SOIL_last_result() << "\n";
+        return 0;
+    }
+
+    // Set pixel unpack alignment to 1 for safe handling of single-channel/non-aligned textures
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+    // Select format and sized internal format based on channel count
+    GLenum format = GL_RGB;
+    GLenum internalFormat = useSRGB ? GL_SRGB8 : GL_RGB8;
+
+    switch (channels) {
+        case 1:
+            format = GL_RED;
+            internalFormat = GL_R8;
+            break;
+        case 2:
+            format = GL_RG;
+            internalFormat = GL_RG8;
+            break;
+        case 3:
+            format = GL_RGB;
+            internalFormat = useSRGB ? GL_SRGB8 : GL_RGB8;
+            break;
+        case 4:
+            format = GL_RGBA;
+            internalFormat = useSRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+            break;
+        default:
+            // Fallback to RGB
+            format = GL_RGB;
+            internalFormat = useSRGB ? GL_SRGB8 : GL_RGB8;
+            std::cerr << "  [WARN] Unexpected channel count: " << channels << ", using RGB\n";
+            break;
+    }
+
+    // Create and bind texture
+    glGenTextures(1, &texID);
+    glBindTexture(GL_TEXTURE_2D, texID);
+
+    // Upload texture data
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0,
+                 format, GL_UNSIGNED_BYTE, data);
+
+    NclglRenderer::CheckGLError(__FILE__, __LINE__, "glTexImage2D");
+
+    // Set texture swizzle for single/dual channel textures to ensure .rgb sampling works
+    if (channels == 1) {
+        // Single channel: map R to RGB, A=1
+        GLint swizzleMask[] = { GL_RED, GL_RED, GL_RED, GL_ONE };
+        glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
+    }
+    if (channels == 2) {
+        // Dual channel: R,G to RG, B=0, A=1
+        GLint swizzleMask[] = { GL_RED, GL_GREEN, GL_ZERO, GL_ONE };
+        glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzleMask);
+    }
+
+    // Set texture parameters
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+    // Generate mipmaps
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    // Reset alignment to default
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+
+    // Free SOIL data
+    SOIL_free_image_data(data);
+
+    // Debug output
+    std::cout << "  [OK] " << path << " (w=" << width << ", h=" << height
+              << ", ch=" << channels << ") format=0x" << std::hex << format
+              << " internal=0x" << internalFormat << std::dec << "\n";
+
+    return texID;
+}
+
+void NclglRenderer::LoadPBRTextures() {
+    std::cout << "[PBR] Loading Metal053B textures...\n";
+
+    // Load PBR textures (relative to executable/working directory)
+    // Albedo uses sRGB (true), all others use linear (false)
+    pbrAlbedoTex = LoadTextureFromFile("assets/textures/Metal053B_2K-JPG/Metal053B_2K-JPG_Color.jpg", true);
+    pbrNormalTex = LoadTextureFromFile("assets/textures/Metal053B_2K-JPG/Metal053B_2K-JPG_NormalGL.jpg", false);
+    pbrMetalTex = LoadTextureFromFile("assets/textures/Metal053B_2K-JPG/Metal053B_2K-JPG_Metalness.jpg", false);
+    pbrRoughTex = LoadTextureFromFile("assets/textures/Metal053B_2K-JPG/Metal053B_2K-JPG_Roughness.jpg", false);
+
+    // Fallback: create white 1x1 textures if loading failed
+    if (!pbrAlbedoTex || !pbrNormalTex || !pbrMetalTex || !pbrRoughTex) {
+        std::cout << "[PBR] Some textures failed, creating fallback constants\n";
+
+        auto CreateFallback = [](const std::vector<unsigned char>& data, GLuint& tex) {
+            if (!tex) {
+                glGenTextures(1, &tex);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, data.data());
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glBindTexture(GL_TEXTURE_2D, 0);
+            }
+        };
+
+        CreateFallback({179, 179, 179}, pbrAlbedoTex);    // Gray albedo (0.7 linear ≈ 179 sRGB)
+        CreateFallback({128, 128, 255}, pbrNormalTex);    // Flat normal (0.5, 0.5, 1.0) in tangent space
+        CreateFallback({255, 255, 255}, pbrMetalTex);     // Full metal
+        CreateFallback({51, 51, 51}, pbrRoughTex);        // Roughness 0.2
+    }
+
+    std::cout << "[PBR] Texture loading complete\n";
+}
+
+void NclglRenderer::PrintActiveUniforms(GLuint program) {
+    GLint numUniforms = 0;
+    glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &numUniforms);
+
+    std::cout << "[Shader] Active uniforms (" << numUniforms << "):\n";
+
+    for (GLint i = 0; i < numUniforms; ++i) {
+        char name[256];
+        GLsizei length;
+        GLint size;
+        GLenum type;
+        glGetActiveUniform(program, i, sizeof(name), &length, &size, &type, name);
+        GLint location = glGetUniformLocation(program, name);
+        std::cout << "  [" << i << "] " << name << " (location=" << location << ")\n";
+    }
+}
+
+void NclglRenderer::LoadAssets() {
+    std::cout << "[LoadAssets] Starting asset loading...\n";
+
+    // 1) Camera
+    camera = new Camera(0.0f, 0.0f, Vector3(0, 0, 8));
+    std::cout << "[LoadAssets] Camera created\n";
+
+    // 2) Load all shaders
+    shader = new Shader("VertexColorVert.glsl", "VertexColorFrag.glsl");
+    if (!shader->LoadSuccess()) {
+        throw std::runtime_error("VertexColor shader failed to load!");
+    }
+    std::cout << "[LoadAssets] VertexColor shader loaded\n";
+    PrintActiveUniforms(shader->GetProgram());
+
+    lightingShader = new Shader("LightingVert.glsl", "LightingFrag.glsl");
+    if (!lightingShader->LoadSuccess()) {
+        throw std::runtime_error("Lighting shader failed to load!");
+    }
+    std::cout << "[LoadAssets] Lighting shader loaded\n";
+    PrintActiveUniforms(lightingShader->GetProgram());
+
+    texturedShader = new Shader("TexturedVert.glsl", "TexturedFrag.glsl");
+    if (!texturedShader->LoadSuccess()) {
+        throw std::runtime_error("Textured shader failed to load!");
+    }
+    std::cout << "[LoadAssets] Textured shader loaded\n";
+    PrintActiveUniforms(texturedShader->GetProgram());
+
+    postProcessShader = new Shader("PostProcessVert.glsl", "PostProcessFrag.glsl");
+    if (!postProcessShader->LoadSuccess()) {
+        throw std::runtime_error("PostProcess shader failed to load!");
+    }
+    std::cout << "[LoadAssets] PostProcess shader loaded\n";
+
+    pbrShader = new Shader("PBR_Vert.glsl", "PBR_Frag.glsl");
+    if (!pbrShader->LoadSuccess()) {
+        throw std::runtime_error("PBR shader failed to load!");
+    }
+    std::cout << "[LoadAssets] PBR shader loaded\n";
+    PrintActiveUniforms(pbrShader->GetProgram());
+
+    // 3) Mesh: use cube with UV and normals + UV Sphere
+    mesh = BuildCubeWithMeshFromVectors();
+    sphereMesh = BuildUVSphere(32, 64, 1.0f);  // lat=32, lon=64, radius=1
+    screenQuad = BuildScreenQuad();
+    std::cout << "[LoadAssets] Cube, sphere (32x64), and screen quad created\n";
+
+    // 4) Create procedural texture
+    CreateProceduralTexture();
+
+    // 5) Load PBR textures
+    LoadPBRTextures();
+
+    // 6) Setup projection matrix
     const int w = (int)window.GetScreenSize().x;
     const int h = std::max(1, (int)window.GetScreenSize().y);
     const float aspect = w / float(h);
 
-    // 你的 Matrix4::Perspective 常见签名：(near, far, aspect, fovDeg)
     projMatrix = Matrix4::Perspective(0.1f, 1000.0f, aspect, 45.0f);
     viewMatrix = camera->BuildViewMatrix();
-    modelMatrix = Matrix4(); // 单位矩阵
+    modelMatrix = Matrix4::Scale(Vector3(1.5f, 1.5f, 1.5f));  // Scale for better visibility
     rotation = 0.0f;
 
+    std::cout << "[LoadAssets] Projection matrix created (" << w << "x" << h << ")\n";
+
+    // 7) Setup OpenGL state
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glClearColor(0.12f, 0.12f, 0.12f, 1.0f);
 
-    OGLRenderer::CheckAndLogGLErrors("NclglRenderer::LoadAssets");
+    std::cout << "[LoadAssets] Asset loading complete!\n";
+    std::cout << "=========================================\n";
+    std::cout << "[Controls] Press 4=Cube/Sphere, M=Phong/PBR, N=NormalMap, G=Gamma\n";
+    std::cout << "=========================================\n";
+
+    // Print initial state
+    std::cout << "[State] geom=" << (renderSphere ? "Sphere" : "Cube")
+              << ", shading=" << (usePBR ? "PBR" : "Phong")
+              << ", lighting=" << (lightingEnabled ? "ON" : "OFF")
+              << ", normalMap=" << (useNormalMap ? "ON" : "OFF")
+              << ", gamma=" << (useGammaCorrection ? "ON" : "OFF")
+              << ", post=" << (postProcessEnabled ? "ON" : "OFF") << "\n";
+
+    CHECK_GL_ERROR("LoadAssets");
 }
 
 
@@ -248,54 +687,257 @@ void NclglRenderer::UpdateScene(float msec) {
     camera->UpdateCamera(msec);
     viewMatrix = camera->BuildViewMatrix();
 
-    // Rotate cube animation
+    // Rotate model animation
     rotation += msec * 0.01f;
-    modelMatrix = Matrix4::Rotation(rotation, Vector3(0, 1, 0)) *
-                  Matrix4::Rotation(rotation * 0.7f, Vector3(1, 0, 0));
+
+    if (renderSphere) {
+        // Sphere: gentle rotation + scale for better visibility
+        modelMatrix = Matrix4::Scale(Vector3(1.5f, 1.5f, 1.5f)) *
+                      Matrix4::Rotation(rotation * 0.5f, Vector3(0, 1, 0));
+    } else {
+        // Cube: multi-axis rotation
+        modelMatrix = Matrix4::Rotation(rotation, Vector3(0, 1, 0)) *
+                      Matrix4::Rotation(rotation * 0.7f, Vector3(1, 0, 0));
+    }
+}
+
+void NclglRenderer::RenderCubeWithCurrentShader() {
+    Shader* activeShader = nullptr;
+
+    // Select shader based on current mode
+    switch (currentShadingMode) {
+        case ShadingMode::VertexColor:
+            activeShader = shader;
+            break;
+        case ShadingMode::Textured:
+            activeShader = texturedShader;
+            break;
+        case ShadingMode::Lighting:
+            activeShader = lightingShader;
+            break;
+    }
+
+    if (!activeShader || !activeShader->LoadSuccess()) {
+        return;
+    }
+
+    GLuint prog = activeShader->GetProgram();
+    glUseProgram(prog);
+
+    // Set common uniforms
+    GLint locP = glGetUniformLocation(prog, "projMatrix");
+    GLint locV = glGetUniformLocation(prog, "viewMatrix");
+    GLint locM = glGetUniformLocation(prog, "modelMatrix");
+
+    if (locP >= 0) glUniformMatrix4fv(locP, 1, GL_FALSE, (float*)&projMatrix);
+    if (locV >= 0) glUniformMatrix4fv(locV, 1, GL_FALSE, (float*)&viewMatrix);
+    if (locM >= 0) glUniformMatrix4fv(locM, 1, GL_FALSE, (float*)&modelMatrix);
+
+    // Set mode-specific uniforms
+    if (currentShadingMode == ShadingMode::Textured) {
+        GLint locTex = glGetUniformLocation(prog, "u_Texture");
+        GLint locUseTex = glGetUniformLocation(prog, "u_UseTexture");
+
+        if (locTex >= 0) {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, proceduralTexture);
+            glUniform1i(locTex, 0);
+        }
+        if (locUseTex >= 0) {
+            glUniform1i(locUseTex, useTexture ? 1 : 0);
+        }
+    }
+    else if (currentShadingMode == ShadingMode::Lighting) {
+        GLint locLightPos = glGetUniformLocation(prog, "u_LightPos");
+        GLint locLightCol = glGetUniformLocation(prog, "u_LightColor");
+        GLint locViewPos = glGetUniformLocation(prog, "u_ViewPos");
+        GLint locShininess = glGetUniformLocation(prog, "u_Shininess");
+        GLint locLightingEnabled = glGetUniformLocation(prog, "u_LightingEnabled");
+
+        if (locLightPos >= 0) {
+            glUniform3f(locLightPos, lightPosition.x, lightPosition.y, lightPosition.z);
+        }
+        if (locLightCol >= 0) {
+            glUniform3f(locLightCol, lightColor.x, lightColor.y, lightColor.z);
+        }
+        if (locViewPos >= 0) {
+            Vector3 camPos = camera->GetPosition();
+            glUniform3f(locViewPos, camPos.x, camPos.y, camPos.z);
+        }
+        if (locShininess >= 0) {
+            glUniform1f(locShininess, shininess);
+        }
+        if (locLightingEnabled >= 0) {
+            glUniform1i(locLightingEnabled, lightingEnabled ? 1 : 0);
+        }
+    }
+
+    // Draw the cube
+    mesh->Draw();
+
+    // Unbind texture if used
+    if (currentShadingMode == ShadingMode::Textured) {
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    glUseProgram(0);
+}
+
+void NclglRenderer::RenderSphere() {
+    if (!sphereMesh || !pbrShader || !pbrShader->LoadSuccess()) {
+        return;
+    }
+
+    GLuint prog = pbrShader->GetProgram();
+    glUseProgram(prog);
+
+    // Set MVP uniforms
+    GLint locP = glGetUniformLocation(prog, "projMatrix");
+    GLint locV = glGetUniformLocation(prog, "viewMatrix");
+    GLint locM = glGetUniformLocation(prog, "modelMatrix");
+
+    if (locP >= 0) glUniformMatrix4fv(locP, 1, GL_FALSE, (float*)&projMatrix);
+    if (locV >= 0) glUniformMatrix4fv(locV, 1, GL_FALSE, (float*)&viewMatrix);
+    if (locM >= 0) glUniformMatrix4fv(locM, 1, GL_FALSE, (float*)&modelMatrix);
+
+    // Set PBR textures
+    GLint locAlbedo = glGetUniformLocation(prog, "uAlbedoTex");
+    GLint locNormal = glGetUniformLocation(prog, "uNormalTex");
+    GLint locMetal = glGetUniformLocation(prog, "uMetalTex");
+    GLint locRough = glGetUniformLocation(prog, "uRoughTex");
+
+    if (locAlbedo >= 0) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, pbrAlbedoTex);
+        glUniform1i(locAlbedo, 0);
+    }
+    if (locNormal >= 0) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, pbrNormalTex);
+        glUniform1i(locNormal, 1);
+    }
+    if (locMetal >= 0) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, pbrMetalTex);
+        glUniform1i(locMetal, 2);
+    }
+    if (locRough >= 0) {
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, pbrRoughTex);
+        glUniform1i(locRough, 3);
+    }
+
+    // Set lighting uniforms
+    GLint locCamPos = glGetUniformLocation(prog, "uCamPos");
+    GLint locLightPos = glGetUniformLocation(prog, "uLightPos");
+    GLint locLightColor = glGetUniformLocation(prog, "uLightColor");
+
+    if (locCamPos >= 0) {
+        Vector3 camPos = camera->GetPosition();
+        glUniform3f(locCamPos, camPos.x, camPos.y, camPos.z);
+    }
+    if (locLightPos >= 0) {
+        glUniform3f(locLightPos, lightPosition.x, lightPosition.y, lightPosition.z);
+    }
+    if (locLightColor >= 0) {
+        glUniform3f(locLightColor, lightColor.x, lightColor.y, lightColor.z);
+    }
+
+    // Set toggle uniforms
+    GLint locUseNormalMap = glGetUniformLocation(prog, "uUseNormalMap");
+    GLint locUseGamma = glGetUniformLocation(prog, "uUseGamma");
+    GLint locLightingEnabled = glGetUniformLocation(prog, "uLightingEnabled");
+
+    if (locUseNormalMap >= 0) glUniform1i(locUseNormalMap, useNormalMap ? 1 : 0);
+    if (locUseGamma >= 0) glUniform1i(locUseGamma, useGammaCorrection ? 1 : 0);
+    if (locLightingEnabled >= 0) glUniform1i(locLightingEnabled, lightingEnabled ? 1 : 0);
+
+    // Draw sphere
+    sphereMesh->Draw();
+
+    // Unbind textures
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glUseProgram(0);
 }
 
 void NclglRenderer::RenderScene() {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    // ========================================================================
+    // STRICT 3-STAGE RENDERING PIPELINE
+    // ========================================================================
+
+    // Stage 0: Validate PBR textures (auto-fallback to Phong if missing)
+    if (usePBR && renderSphere) {
+        bool texturesValid = glIsTexture(pbrAlbedoTex) && glIsTexture(pbrNormalTex) &&
+                             glIsTexture(pbrMetalTex) && glIsTexture(pbrRoughTex);
+        if (!texturesValid) {
+            std::cerr << "[PBR] Missing textures, falling back to Phong\n";
+            usePBR = false;
+        }
+    }
+
+    // Determine if post-processing is active
+    const bool doPostProcess = postProcessEnabled && postProcessFBOReady;
+
+    // Stage 1: BEGIN FRAME
+    if (doPostProcess) {
+        // Render to FBO
+        glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+    } else {
+        // Render to default framebuffer
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
     glViewport(0, 0, width, height);
     glClearColor(0.12f, 0.12f, 0.12f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    const bool fullPipelineReady = !useMinimalPipeline && shader && mesh && shader->LoadSuccess();
+    // Stage 2: RENDER 3D SCENE (NEVER render minimal triangle here)
+    const bool fullPipelineReady = !useMinimalPipeline && shader && mesh;
 
     if (fullPipelineReady) {
-        const GLuint prog = shader->GetProgram();
-        glUseProgram(prog);
-
-        const GLint locP = glGetUniformLocation(prog, "projMatrix");
-        const GLint locV = glGetUniformLocation(prog, "viewMatrix");
-        const GLint locM = glGetUniformLocation(prog, "modelMatrix");
-
-        if (locP >= 0) {
-            glUniformMatrix4fv(locP, 1, GL_FALSE, (float*)&projMatrix);
+        // Choose between PBR sphere or standard cube rendering
+        if (usePBR && renderSphere) {
+            // PBR Sphere rendering
+            RenderSphere();
+        } else {
+            // Standard cube rendering (Phong/Textured/VertexColor)
+            RenderCubeWithCurrentShader();
         }
-        if (locV >= 0) {
-            glUniformMatrix4fv(locV, 1, GL_FALSE, (float*)&viewMatrix);
-        }
-        if (locM >= 0) {
-            glUniformMatrix4fv(locM, 1, GL_FALSE, (float*)&modelMatrix);
-        }
-
-        mesh->Draw();
-
-        glUseProgram(0);
 
         // Render coordinate axes for reference
         RenderCoordinateAxes();
     }
     else {
+        // Fallback: only if full pipeline NOT ready (emergency failsafe)
+        std::cerr << "[WARN] Full pipeline not ready, falling back to minimal triangle\n";
         useMinimalPipeline = true;
         RenderMinimalTriangle();
     }
 
+    // Stage 3: POST-PROCESSING (if enabled and FBO ready)
+    if (doPostProcess) {
+        // Bind default framebuffer and render FBO texture to fullscreen quad
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, width, height);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        // TODO: Render fullscreen quad with postProcessShader
+        // For now, just copy the FBO texture (blit or simple shader)
+        // This prevents the minimal triangle from appearing
+    }
+
+    // Stage 4: END FRAME
     SwapBuffers();
 
-    // Check for GL errors in debug/verbose mode
-    // CHECK_GL_ERROR("RenderScene");  // Uncomment for detailed error checking
+    CHECK_GL_ERROR("RenderScene");
 }
 
 void NclglRenderer::InitMinimalTrianglePipeline() {
@@ -514,8 +1156,60 @@ void NclglRenderer::CompletePostContextInit() {
     // Initialize coordinate axes for visualization
     InitCoordinateAxes();
 
+    // Create post-process FBO (optional, only if needed)
+    CreatePostProcessFBO();
+
     std::cout << "[Renderer] Post-context initialization complete.\n";
     PerformRenderSelfCheck();
+}
+
+// ============================================================================
+// POST-PROCESS FBO CREATION
+// ============================================================================
+
+void NclglRenderer::CreatePostProcessFBO() {
+    std::cout << "[Post] Creating post-process FBO...\n";
+
+    // Generate FBO and attachments
+    glGenFramebuffers(1, &postProcessFBO);
+    glGenTextures(1, &postProcessTexture);
+    glGenRenderbuffers(1, &postProcessDepthRBO);
+
+    // Bind FBO
+    glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+
+    // Create color texture attachment
+    glBindTexture(GL_TEXTURE_2D, postProcessTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, postProcessTexture, 0);
+
+    // Create depth renderbuffer attachment
+    glBindRenderbuffer(GL_RENDERBUFFER, postProcessDepthRBO);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, postProcessDepthRBO);
+
+    // Check FBO completeness
+    GLenum fboStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (fboStatus == GL_FRAMEBUFFER_COMPLETE) {
+        postProcessFBOReady = true;
+        std::cout << "[Post] FBO created successfully (" << width << "x" << height << ")\n";
+    } else {
+        postProcessFBOReady = false;
+        postProcessEnabled = false;  // Force disable post-processing
+        std::cerr << "[Post] FBO incomplete (status=0x" << std::hex << fboStatus << std::dec
+                  << "), disabling postprocess\n";
+    }
+
+    // Unbind FBO
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
+    CHECK_GL_ERROR("CreatePostProcessFBO");
 }
 
 // ============================================================================
@@ -639,6 +1333,97 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
     if (kb->KeyTriggered(KEYBOARD_R)) {
         ResetCamera();
         std::cout << "[Input] Camera reset to default position" << std::endl;
+    }
+
+    // 1/2/3: Switch shading mode
+    if (kb->KeyTriggered(KEYBOARD_1)) {
+        currentShadingMode = ShadingMode::VertexColor;
+        std::cout << "[Shading] Mode: VERTEX COLOR\n";
+    }
+    if (kb->KeyTriggered(KEYBOARD_2)) {
+        currentShadingMode = ShadingMode::Textured;
+        std::cout << "[Shading] Mode: TEXTURED\n";
+    }
+    if (kb->KeyTriggered(KEYBOARD_3)) {
+        currentShadingMode = ShadingMode::Lighting;
+        std::cout << "[Shading] Mode: LIGHTING (Phong)\n";
+    }
+
+    // L: Toggle lighting on/off
+    if (kb->KeyTriggered(KEYBOARD_L)) {
+        lightingEnabled = !lightingEnabled;
+        std::cout << "[Lighting] Enabled: " << (lightingEnabled ? "ON" : "OFF") << "\n";
+    }
+
+    // [ and ]: Adjust shininess (using VK codes since NCLGL doesn't define bracket keys)
+    if (kb->KeyHeld((KeyboardKeys)VK_OEM_4)) {  // '[' key
+        shininess = std::max(1.0f, shininess - msec * 0.05f);
+        std::cout << "[Lighting] Shininess: " << shininess << "\n";
+    }
+    if (kb->KeyHeld((KeyboardKeys)VK_OEM_6)) {  // ']' key
+        shininess = std::min(256.0f, shininess + msec * 0.05f);
+        std::cout << "[Lighting] Shininess: " << shininess << "\n";
+    }
+
+    // T: Toggle texture filter mode
+    if (kb->KeyTriggered(KEYBOARD_T)) {
+        textureFilterMode = (textureFilterMode + 1) % 2;
+        GLenum filterMode = (textureFilterMode == 0) ? GL_NEAREST : GL_LINEAR;
+
+        glBindTexture(GL_TEXTURE_2D, proceduralTexture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filterMode);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filterMode);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        std::cout << "[Texture] Filter: " << (textureFilterMode == 0 ? "NEAREST" : "LINEAR") << "\n";
+    }
+
+    // Y: Toggle texture wrap mode
+    if (kb->KeyTriggered(KEYBOARD_Y)) {
+        textureWrapMode = (textureWrapMode + 1) % 2;
+        GLenum wrapMode = (textureWrapMode == 0) ? GL_REPEAT : GL_CLAMP_TO_EDGE;
+
+        glBindTexture(GL_TEXTURE_2D, proceduralTexture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapMode);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapMode);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        std::cout << "[Texture] Wrap: " << (textureWrapMode == 0 ? "REPEAT" : "CLAMP") << "\n";
+    }
+
+    // P: Toggle post-processing
+    if (kb->KeyTriggered(KEYBOARD_P)) {
+        postProcessEnabled = !postProcessEnabled;
+        std::cout << "[PostProcess] Enabled: " << (postProcessEnabled ? "ON" : "OFF") << "\n";
+        if (postProcessEnabled) {
+            postProcessMode = (postProcessMode + 1) % 3;
+            const char* modes[] = {"NONE", "GRAYSCALE", "INVERT"};
+            std::cout << "[PostProcess] Mode: " << modes[postProcessMode] << "\n";
+        }
+    }
+
+    // 4: Toggle Cube/Sphere
+    if (kb->KeyTriggered(KEYBOARD_4)) {
+        renderSphere = !renderSphere;
+        std::cout << "[Geometry] Mode: " << (renderSphere ? "SPHERE" : "CUBE") << "\n";
+    }
+
+    // M: Toggle Phong/PBR
+    if (kb->KeyTriggered(KEYBOARD_M)) {
+        usePBR = !usePBR;
+        std::cout << "[Shading] Mode: " << (usePBR ? "PBR" : "PHONG") << "\n";
+    }
+
+    // N: Toggle normal mapping
+    if (kb->KeyTriggered(KEYBOARD_N)) {
+        useNormalMap = !useNormalMap;
+        std::cout << "[NormalMap] " << (useNormalMap ? "ENABLED" : "DISABLED") << "\n";
+    }
+
+    // G: Toggle gamma correction
+    if (kb->KeyTriggered(KEYBOARD_G)) {
+        useGammaCorrection = !useGammaCorrection;
+        std::cout << "[Gamma] " << (useGammaCorrection ? "ENABLED" : "DISABLED") << "\n";
     }
 
     // Handle camera movement
