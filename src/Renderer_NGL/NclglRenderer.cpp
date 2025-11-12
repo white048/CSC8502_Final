@@ -1,5 +1,7 @@
 ﻿#include "NclglRenderer.h"
 #include "UnitCube.h"
+#include "WaterRenderer.h"
+#include "Buoyancy.h"
 
 #include <stdexcept>
 #include <algorithm>
@@ -24,6 +26,9 @@
 // stb_image for HDR loading (implementation is in nclgl.lib/OGLTexture.cpp)
 // Do NOT define STB_IMAGE_IMPLEMENTATION here to avoid LNK2005 duplicate symbol errors
 #include "../../external/CSC8502 GLTF/nclgl/Extra/stb/stb_image.h"
+
+// GLTF loader for DamagedHelmet model
+#include "../../external/CSC8502 GLTF/nclgl/Extra/GLTFLoader.h"
 
 // 说明：按你这套 nclgl 的真实接口：
 // - Mesh: MeshFromVectors(...) / LoadFromMeshFile(...)
@@ -98,7 +103,7 @@ NclglRenderer::NclglRenderer(Window& parent)
     , usePBR(true)               // Default: PBR shading
     , useNormalMap(true)         // Default: normal mapping ON
     , useGammaCorrection(true)   // Default: gamma correction ON
-    , renderSphere(true)         // Default: show sphere (not cube)
+    , renderSphere(false)        // Default: show helmet (not sphere/cube)
     , exposure(1.8f)             // Default exposure
     , toneMappingMode(1)         // Default: ACES
     , ambientStrength(0.10f)     // Default ambient strength
@@ -127,8 +132,9 @@ NclglRenderer::NclglRenderer(Window& parent)
     , skyboxShader(nullptr)
     , cubeMesh(nullptr)
     , unitCube(nullptr)
-    , renderHelmet(false)        // Default: show sphere
+    , renderHelmet(true)         // Default: show helmet (not sphere)
     , helmetMesh(nullptr)
+    , helmetScene(nullptr)
     , helmetAlbedoTex(0)
     , helmetNormalTex(0)
     , helmetMetalRoughTex(0)
@@ -138,20 +144,29 @@ NclglRenderer::NclglRenderer(Window& parent)
     , prevKeyStateF6(false)
     , prevKeyStateF7(false)
     , prevKeyStateF8(false)
+    , prevKeyState4(false)
     , keyDebounceTimer(0.0f)
-    , currentBoundFBO(0) {
+    , currentBoundFBO(0)
+    , geomMode(GeometryMode::WaterSphere)  // Default: water sphere as primary model
+    , waterRenderer(nullptr)
+    , buoyancy(nullptr)
+    , showWater(true)
+    , waterWireframe(false)
+    , waterDebugFlat(false) {
+    std::cout << "[STATE] Default geometry mode = WaterSphere\n";
 }
 
 NclglRenderer::~NclglRenderer(void) {
     DestroyMinimalTrianglePipeline();
     DestroyCoordinateAxes();
+    ShutdownWaterSystem();
 
     // Delete meshes
     delete mesh;
     delete sphereMesh;
     delete screenQuad;
     delete cubeMesh;
-    delete helmetMesh;
+    delete helmetScene;  // This will clean up helmetMesh
     delete unitCube;
 
     // Delete shaders
@@ -526,11 +541,11 @@ static GLuint LoadTextureFromFile(const std::string& path, bool useSRGB = false)
     GLuint texID = 0;
     int width, height, channels;
 
-    // Load image data with SOIL (auto-detect channels)
-    unsigned char* data = SOIL_load_image(path.c_str(), &width, &height, &channels, SOIL_LOAD_AUTO);
+    // Load image data with STB (auto-detect channels)
+    unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 0);
 
     if (!data) {
-        std::cerr << "  [FAIL] " << path << " - " << SOIL_last_result() << "\n";
+        std::cerr << "  [FAIL] " << path << " - " << stbi_failure_reason() << "\n";
         return 0;
     }
 
@@ -602,8 +617,8 @@ static GLuint LoadTextureFromFile(const std::string& path, bool useSRGB = false)
     // Reset alignment to default
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
-    // Free SOIL data
-    SOIL_free_image_data(data);
+    // Free STB data
+    stbi_image_free(data);
 
     // Debug output
     std::cout << "  [OK] " << path << " (w=" << width << ", h=" << height
@@ -653,7 +668,7 @@ GLuint LoadCubemapFromFolder(const std::string& dir) {
         std::string fullPath = dir + baseName + "_" + faces[i].suffix;
 
         int width, height, channels;
-        unsigned char* data = SOIL_load_image(fullPath.c_str(), &width, &height, &channels, SOIL_LOAD_RGBA);
+        unsigned char* data = stbi_load(fullPath.c_str(), &width, &height, &channels, 4); // Force RGBA
 
         if (data) {
             std::cout << "[SKY] Loaded " << baseName << "_" << faces[i].suffix
@@ -663,10 +678,10 @@ GLuint LoadCubemapFromFolder(const std::string& dir) {
             glTexImage2D(faces[i].target, 0, GL_SRGB8_ALPHA8, width, height, 0,
                          GL_RGBA, GL_UNSIGNED_BYTE, data);
 
-            SOIL_free_image_data(data);
+            stbi_image_free(data);
         } else {
             std::cerr << "[SKY] FAILED to load: " << fullPath << "\n";
-            std::cerr << "[SOIL] Error: " << SOIL_last_result() << "\n";
+            std::cerr << "[STB] Error: " << stbi_failure_reason() << "\n";
             allLoaded = false;
         }
     }
@@ -812,6 +827,10 @@ void NclglRenderer::LoadAssets() {
     // 7) Setup OpenGL state
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
+
+    // [新增] 启用无缝立方体贴图采样，消除天空盒接缝
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glClearColor(0.12f, 0.12f, 0.12f, 1.0f);
@@ -858,10 +877,15 @@ void NclglRenderer::LoadAssets() {
     // Perform IBL precomputation
     IBL_Precompute();
 
-    // Update state output to include IBL
+    // Load DamagedHelmet model (since renderHelmet defaults to true)
+    if (renderHelmet && !helmetMesh) {
+        LoadDamagedHelmet();
+    }
+
+    // Update state output to include IBL and geometry mode
     std::cout << "\n[STATE] useIBL=" << (useIBL ? "ON" : "OFF")
               << ", skybox=" << (showSkybox ? "ON" : "OFF")
-              << ", shading=PBR, geom=Sphere"
+              << ", shading=PBR, geom=" << GetGeometryModeName()
               << ", exposure=" << exposure
               << ", tone=" << (toneMappingMode == 0 ? "Reinhard" : "ACES") << "\n";
 
@@ -895,6 +919,15 @@ void NclglRenderer::UpdateScene(float msec) {
         // Cube: multi-axis rotation
         modelMatrix = Matrix4::Rotation(rotation, Vector3(0, 1, 0)) *
                       Matrix4::Rotation(rotation * 0.7f, Vector3(1, 0, 0));
+    }
+
+    // Update water system
+    float deltaTime = msec * 0.001f;  // Convert to seconds
+    if (waterRenderer) {
+        waterRenderer->Update(deltaTime);
+    }
+    if (buoyancy) {
+        buoyancy->Update(deltaTime, waterRenderer ? waterRenderer->GetSettings().time : 0.0f);
     }
 }
 
@@ -1204,23 +1237,48 @@ void NclglRenderer::RenderScene() {
     const bool fullPipelineReady = !useMinimalPipeline && shader && mesh;
 
     if (fullPipelineReady) {
-        // Choose between DamagedHelmet, PBR sphere, or standard cube rendering
-        if (renderHelmet && helmetMesh) {
-            // Render DamagedHelmet with PBR + IBL
-            RenderHelmet();
-        } else if (usePBR && renderSphere) {
-            // PBR Sphere rendering
-            RenderSphere();
-        } else {
-            // Standard cube rendering (Phong/Textured/VertexColor)
-            RenderCubeWithCurrentShader();
+        // Render skybox first (fills background with depth = LEQUAL)
+        std::cout << "[RENDER_STAGE] Skybox\n";
+        RenderSkybox();
+
+        // Branch on geometry mode to render primary model
+        std::cout << "[RENDER_STAGE] Scene (mode=" << GetGeometryModeName() << ")\n";
+        switch (geomMode) {
+            case GeometryMode::WaterSphere:
+                // Water sphere as primary geometry
+                std::cout << "[RENDER_STAGE] Water (mode=WaterSphere)\n";
+                RenderWater();
+                // Optionally render buoyancy cube here in the future
+                break;
+
+            case GeometryMode::Helmet:
+                // Render DamagedHelmet with PBR + IBL
+                if (helmetMesh) {
+                    RenderHelmet();
+                } else {
+                    std::cerr << "[WARN] Helmet mesh not loaded, falling back to cube\n";
+                    RenderCubeWithCurrentShader();
+                }
+                break;
+
+            case GeometryMode::TestSphere:
+                // PBR test sphere rendering
+                RenderSphere();
+                break;
+
+            case GeometryMode::Cube:
+                // Standard cube rendering (Phong/Textured/VertexColor)
+                RenderCubeWithCurrentShader();
+                break;
+
+            default:
+                std::cerr << "[ERROR] Unknown geometry mode\n";
+                RenderCubeWithCurrentShader();
+                break;
         }
 
         // Render coordinate axes for reference
         RenderCoordinateAxes();
-
-        // Render skybox (after all opaque geometry, with depth = LEQUAL)
-        RenderSkybox();
     }
     else {
         // Fallback: only if full pipeline NOT ready (emergency failsafe)
@@ -1466,6 +1524,9 @@ void NclglRenderer::CompletePostContextInit() {
     // Create post-process FBO (optional, only if needed)
     CreatePostProcessFBO();
 
+    // Initialize water system
+    InitWaterSystem();
+
     std::cout << "[Renderer] Post-context initialization complete.\n";
     PerformRenderSelfCheck();
 }
@@ -1591,9 +1652,10 @@ void NclglRenderer::UpdateFPSDisplay(float deltaTime) {
 
         if (showFpsInTitle) {
             std::ostringstream titleStream;
-            titleStream << "CSC8502 Blue Cube | FPS: " << std::fixed << std::setprecision(1) << lastFPS
+            titleStream << "CSC8502 | geom=" << GetGeometryModeName()
+                       << " | FPS: " << std::fixed << std::setprecision(1) << lastFPS
                        << " | Frame: " << std::setprecision(2) << (fpsAccumulator / fpsFrameCount) << "ms"
-                       << " | [F1]Wire [F2]Depth [F3]Cull [R]Reset";
+                       << " | [4]Geom [F1]Wire [F2]Depth [F3]Cull [R]Reset";
             window.SetTitle(titleStream.str());
         }
 
@@ -1716,6 +1778,16 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
             keyDebounceTimer = KEY_DEBOUNCE_TIME;
         }
         prevKeyStateF8 = currentF8;
+
+        // 4: Cycle Geometry Mode (edge-triggered)
+        bool current4 = kb->KeyDown(KEYBOARD_4);
+        if (current4 && !prevKeyState4) {
+            // Cycle to next mode
+            geomMode = static_cast<GeometryMode>((static_cast<int>(geomMode) + 1) % static_cast<int>(GeometryMode::Count));
+            std::cout << "[STATE] geomMode switched to " << GetGeometryModeName() << "\n";
+            keyDebounceTimer = KEY_DEBOUNCE_TIME;
+        }
+        prevKeyState4 = current4;
     }
 
     // R: Reset camera
@@ -1902,6 +1974,40 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
     if (kb->KeyTriggered(KEYBOARD_N) && kb->KeyDown(KEYBOARD_SHIFT)) {
         invertNormalGreen = !invertNormalGreen;
         std::cout << "[Normal] invertGreen=" << (invertNormalGreen ? "ON (DX mode)" : "OFF (OpenGL mode)") << "\n";
+    }
+
+    // ========================================================================
+    // WATER SYSTEM CONTROLS
+    // ========================================================================
+
+    // H: Toggle water wireframe mode
+    if (kb->KeyTriggered(KEYBOARD_H)) {
+        waterWireframe = !waterWireframe;
+        std::cout << "[WATER] Wireframe: " << (waterWireframe ? "ON" : "OFF") << "\n";
+    }
+
+    // Shift+H: Toggle water debug flat shading
+    if (kb->KeyTriggered(KEYBOARD_H) && kb->KeyDown(KEYBOARD_SHIFT)) {
+        waterDebugFlat = !waterDebugFlat;
+        std::cout << "[WATER] Debug flat shading: " << (waterDebugFlat ? "ON" : "OFF") << "\n";
+    }
+
+    // Shift+W: Toggle water rendering
+    if (kb->KeyTriggered(KEYBOARD_W) && kb->KeyDown(KEYBOARD_SHIFT)) {
+        showWater = !showWater;
+        std::cout << "[WATER] Rendering: " << (showWater ? "ON" : "OFF") << "\n";
+    }
+
+    // U/O: Adjust water wave amplitude
+    if (waterRenderer && buoyancy) {
+        if (kb->KeyTriggered(KEYBOARD_U)) {
+            buoyancy->GetWave1().amplitude = std::max(0.0f, buoyancy->GetWave1().amplitude - 0.005f);
+            std::cout << "[BUOY] Wave1 amplitude=" << buoyancy->GetWave1().amplitude << "\n";
+        }
+        if (kb->KeyTriggered(KEYBOARD_O)) {
+            buoyancy->GetWave1().amplitude = std::min(0.1f, buoyancy->GetWave1().amplitude + 0.005f);
+            std::cout << "[BUOY] Wave1 amplitude=" << buoyancy->GetWave1().amplitude << "\n";
+        }
     }
 
     // Handle camera movement
@@ -2123,7 +2229,11 @@ void NclglRenderer::LoadHDRToTexture2D(const std::string& path) {
     float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 0);
 
     if (!data) {
-        std::cout << "[WARN] HDR not found: " << path << ", using ambient only\n";
+        // [修改] 添加 stbi_failure_reason() 详细日志
+        std::cerr << "[CRITICAL_ERROR] HDR Load Failed: " << path << "\n";
+        std::cerr << "  STB Failure Reason: " << (stbi_failure_reason() ? stbi_failure_reason() : "Reason not available") << "\n";
+
+        std::cout << "[WARN] HDR not found (see critical error above), using ambient only\n";
         useIBL = false;
         showSkybox = false;
         return;
@@ -2258,8 +2368,11 @@ void NclglRenderer::IBL_Precompute() {
         CaptureToCubemap(shEquirect2Cube, envCubeMap, 128, true);
         std::cout << "[IBL]   envCube: 128^2 RGB16F + mipmaps\n";
     } else {
-        std::cout << "[ERROR] Failed to load Equirect2Cube shader\n";
-        return;
+        // [新增] 添加关键失败日志
+        std::cerr << "[CRITICAL_ERROR] Failed to load Equirect2Cube shader! Cannot generate HDR cubemap.\n";
+        useIBL = false;
+        showSkybox = false;
+        // (不需要 return，因为 envEquirectTex 检查会处理)
     }
     CHECK_GL_ERROR("IBL_Step1_Equirect2Cube");
 
@@ -2550,16 +2663,46 @@ void NclglRenderer::RenderSkybox() {
 }
 
 void NclglRenderer::LoadDamagedHelmet() {
-    std::cout << "[MODEL] Loading DamagedHelmet...\n";
+    std::cout << "[GLTF] Loading DamagedHelmet from GLTF...\n";
 
-    // 使用高精度球体作为几何体
+    // Load actual GLTF model (NOT sphere fallback)
     if (!helmetMesh) {
-        helmetMesh = BuildUVSphere(32, 64, 1.0f);
-        if (!helmetMesh) {
-            std::cerr << "[MODEL] CRITICAL: Failed to generate helmet mesh\n";
+        std::string gltfPath = "assets/models/DamagedHelmet/DamagedHelmet.gltf";
+        helmetScene = new GLTFScene();
+
+        if (!GLTFLoader::Load(gltfPath, *helmetScene)) {
+            std::cerr << "[ERROR][GLTF] Failed to load helmet from " << gltfPath << "\n";
+            std::cerr << "[ERROR][GLTF] Helmet invalid (file=" << gltfPath << "). Abort drawing helmet.\n";
+            delete helmetScene;
+            helmetScene = nullptr;
             return;
         }
-        std::cout << "[MODEL] Using sphere geometry (V=4290, I=12288)\n";
+
+        if (helmetScene->meshes.empty() || !helmetScene->meshes[0]) {
+            std::cerr << "[ERROR][GLTF] Helmet scene has no meshes\n";
+            delete helmetScene;
+            helmetScene = nullptr;
+            return;
+        }
+
+        // Get raw pointer from shared_ptr (scene owns the mesh)
+        helmetMesh = helmetScene->meshes[0].get();
+
+        // [INSTRUMENTATION] Log mesh details
+        if (!helmetMesh || helmetMesh->GetTriCount() == 0) {
+            std::cerr << "[ERROR][GLTF] Helmet invalid after load\n";
+            delete helmetScene;
+            helmetScene = nullptr;
+            helmetMesh = nullptr;
+            return;
+        }
+
+        std::cout << "[MESH] Helmet verts=" << (helmetMesh->GetTriCount() * 3)
+                  << " indices=" << (helmetMesh->GetTriCount() * 3)
+                  << " submeshes=" << helmetMesh->GetSubMeshCount()
+                  << " tris=" << helmetMesh->GetTriCount() << "\n";
+
+        std::cout << "[GLTF] Helmet loaded successfully\n";
     }
 
     // 正确拼接路径
@@ -2567,14 +2710,10 @@ void NclglRenderer::LoadDamagedHelmet() {
 
     // 加载 Albedo (sRGB)
     std::string albedoPath = texBasePath + "Default_albedo.jpg";
-    helmetAlbedoTex = SOIL_load_OGL_texture(
-        albedoPath.c_str(),
-        SOIL_LOAD_AUTO, SOIL_CREATE_NEW_ID,
-        SOIL_FLAG_MIPMAPS | SOIL_FLAG_INVERT_Y
-    );
+    helmetAlbedoTex = LoadTextureFromFile(albedoPath, true); // Use sRGB for albedo
     if (helmetAlbedoTex == 0) {
         std::cerr << "[MODEL] ERROR: Failed to load Albedo from " << albedoPath << "\n";
-        std::cerr << "[SOIL] " << SOIL_last_result() << "\n";
+        std::cerr << "[STB] " << stbi_failure_reason() << "\n";
         unsigned char white[] = {255, 255, 255, 255};
         glGenTextures(1, &helmetAlbedoTex);
         glBindTexture(GL_TEXTURE_2D, helmetAlbedoTex);
@@ -2585,14 +2724,10 @@ void NclglRenderer::LoadDamagedHelmet() {
 
     // 加载 Normal map (Linear)
     std::string normalPath = texBasePath + "Default_normal.jpg";
-    helmetNormalTex = SOIL_load_OGL_texture(
-        normalPath.c_str(),
-        SOIL_LOAD_AUTO, SOIL_CREATE_NEW_ID,
-        SOIL_FLAG_MIPMAPS | SOIL_FLAG_INVERT_Y
-    );
+    helmetNormalTex = LoadTextureFromFile(normalPath, false); // Linear space for normal map
     if (helmetNormalTex == 0) {
         std::cerr << "[MODEL] ERROR: Failed to load Normal from " << normalPath << "\n";
-        std::cerr << "[SOIL] " << SOIL_last_result() << "\n";
+        std::cerr << "[STB] " << stbi_failure_reason() << "\n";
         unsigned char normal[] = {128, 128, 255, 255};
         glGenTextures(1, &helmetNormalTex);
         glBindTexture(GL_TEXTURE_2D, helmetNormalTex);
@@ -2603,14 +2738,10 @@ void NclglRenderer::LoadDamagedHelmet() {
 
     // 加载 Metallic-Roughness (B=Metallic, G=Roughness)
     std::string metalRoughPath = texBasePath + "Default_metalRoughness.jpg";
-    helmetMetalRoughTex = SOIL_load_OGL_texture(
-        metalRoughPath.c_str(),
-        SOIL_LOAD_AUTO, SOIL_CREATE_NEW_ID,
-        SOIL_FLAG_MIPMAPS | SOIL_FLAG_INVERT_Y
-    );
+    helmetMetalRoughTex = LoadTextureFromFile(metalRoughPath, false); // Linear space
     if (helmetMetalRoughTex == 0) {
         std::cerr << "[MODEL] ERROR: Failed to load MetalRoughness from " << metalRoughPath << "\n";
-        std::cerr << "[SOIL] " << SOIL_last_result() << "\n";
+        std::cerr << "[STB] " << stbi_failure_reason() << "\n";
         unsigned char metalRough[] = {0, 128, 0, 255};
         glGenTextures(1, &helmetMetalRoughTex);
         glBindTexture(GL_TEXTURE_2D, helmetMetalRoughTex);
@@ -2621,11 +2752,7 @@ void NclglRenderer::LoadDamagedHelmet() {
 
     // 加载 AO map (optional)
     std::string aoPath = texBasePath + "Default_AO.jpg";
-    helmetAOTex = SOIL_load_OGL_texture(
-        aoPath.c_str(),
-        SOIL_LOAD_AUTO, SOIL_CREATE_NEW_ID,
-        SOIL_FLAG_MIPMAPS | SOIL_FLAG_INVERT_Y
-    );
+    helmetAOTex = LoadTextureFromFile(aoPath, false); // Linear space
     if (helmetAOTex == 0) {
         std::cout << "[MODEL] WARNING: AO texture not found, using white fallback\n";
         unsigned char white[] = {255, 255, 255, 255};
@@ -2638,11 +2765,7 @@ void NclglRenderer::LoadDamagedHelmet() {
 
     // 加载 Emissive map (optional)
     std::string emissivePath = texBasePath + "Default_emissive.jpg";
-    helmetEmissiveTex = SOIL_load_OGL_texture(
-        emissivePath.c_str(),
-        SOIL_LOAD_AUTO, SOIL_CREATE_NEW_ID,
-        SOIL_FLAG_MIPMAPS | SOIL_FLAG_INVERT_Y
-    );
+    helmetEmissiveTex = LoadTextureFromFile(emissivePath, true); // sRGB for emissive
     if (helmetEmissiveTex == 0) {
         std::cout << "[MODEL] WARNING: Emissive texture not found, using black fallback\n";
         unsigned char black[] = {0, 0, 0, 255};
@@ -2679,6 +2802,12 @@ void NclglRenderer::LoadDamagedHelmet() {
     std::cout << "  AO:         " << (helmetAOTex > 0 ? "OK" : "FAIL") << " (ID=" << helmetAOTex << ")\n";
     std::cout << "  Emissive:   " << (helmetEmissiveTex > 0 ? "OK" : "FAIL") << " (ID=" << helmetEmissiveTex << ")\n";
 
+    // [MAT] Material texture presence and color space info
+    std::cout << "[MAT] albedo=" << (helmetAlbedoTex > 0 ? std::to_string(helmetAlbedoTex) : "none")
+              << " orm=" << (helmetMetalRoughTex > 0 ? std::to_string(helmetMetalRoughTex) : "none")
+              << " normal=" << (helmetNormalTex > 0 ? std::to_string(helmetNormalTex) : "none")
+              << ", sRGB(albedo)=true, linear(orm/normal)=true\n";
+
     CHECK_GL_ERROR("LoadDamagedHelmet");
 }
 
@@ -2708,49 +2837,63 @@ void NclglRenderer::RenderHelmet() {
         loggedOnce = true;
     }
 
-    // === 纹理绑定（使用与 RenderSphere 一致的 uniform 名称）===
-    // Slot 0: Albedo (sRGB)
+    // === TEXTURE BINDINGS (following glTF PBR convention) ===
+    // [TEX] Log texture unit bindings (once per run)
+    static bool loggedTexUnits = false;
+    if (!loggedTexUnits) {
+        std::cout << "[TEX] baseColor=#0, orm=#1, normal=#2, irrCube=#3, preCube=#4, brdfLUT=#5\n";
+        loggedTexUnits = true;
+    }
+
+    // Slot 0: BaseColor/Albedo (sRGB)
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, helmetAlbedoTex);
     glUniform1i(glGetUniformLocation(prog, "uAlbedoTex"), 0);
+    glUniform1i(glGetUniformLocation(prog, "uUseAlbedoTex"), helmetAlbedoTex > 0 ? 1 : 0);
 
-    // Slot 1: Normal map
+    // Slot 1: ORM (Occlusion-Roughness-Metallic, linear)
+    // Note: DamagedHelmet uses separate MetalRoughness texture (no AO channel)
+    // We need to load it as ORM format in shader: R=AO(1.0), G=Roughness, B=Metallic
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, helmetNormalTex);
-    glUniform1i(glGetUniformLocation(prog, "uNormalTex"), 1);
-
-    // Slot 2: Metallic map (B channel from MetalRough texture)
-    glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, helmetMetalRoughTex);
-    glUniform1i(glGetUniformLocation(prog, "uMetalTex"), 2);
+    glUniform1i(glGetUniformLocation(prog, "uORMTex"), 1);
+    glUniform1i(glGetUniformLocation(prog, "uUseORMTex"), helmetMetalRoughTex > 0 ? 1 : 0);
 
-    // Slot 3: Roughness map (G channel from MetalRough texture)
+    // Slot 2: Normal map (linear, may be DirectX format)
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, helmetNormalTex);
+    glUniform1i(glGetUniformLocation(prog, "uNormalTex"), 2);
+    glUniform1i(glGetUniformLocation(prog, "uUseNormalMap"), useNormalMap && helmetNormalTex > 0 ? 1 : 0);
+
+    // Check if normal texture name contains "NormalDX" to auto-detect DirectX format
+    // For now, manually set based on known DamagedHelmet format (OpenGL convention)
+    glUniform1i(glGetUniformLocation(prog, "uNormalIsDX"), 0);
+
+    // Slot 3-5: IBL textures
     glActiveTexture(GL_TEXTURE3);
-    glBindTexture(GL_TEXTURE_2D, helmetMetalRoughTex);  // Same texture as metallic
-    glUniform1i(glGetUniformLocation(prog, "uRoughTex"), 3);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceCube);
+    glUniform1i(glGetUniformLocation(prog, "uIrradianceMap"), 3);
 
-    // [FIX] Set uUseIBL (int) - F5 toggle
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterCube);
+    glUniform1i(glGetUniformLocation(prog, "uPrefilterMap"), 4);
+
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, brdfLUT);
+    glUniform1i(glGetUniformLocation(prog, "uBRDFLUT"), 5);
+
+    // Set IBL toggle
     if (locUseIBL >= 0) {
         glUniform1i(locUseIBL, useIBL ? 1 : 0);
     }
 
-    // [FIX] ALWAYS bind IBL textures (units 10, 11, 12) to prevent driver optimization
-    if (irradianceCube && prefilterCube && brdfLUT) {
-        // Slot 10: Irradiance map
-        glActiveTexture(GL_TEXTURE10);
-        glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceCube);
-        glUniform1i(glGetUniformLocation(prog, "uIrradianceMap"), 10);
+    // === DEBUG TOGGLES ===
+    // Default: normal rendering (all debug modes off)
+    glUniform1i(glGetUniformLocation(prog, "uDebugConstMaterial"), 0);
+    glUniform1i(glGetUniformLocation(prog, "uDebugUV"), 0);
+    glUniform1i(glGetUniformLocation(prog, "uDebugNormal"), 0);
 
-        // Slot 11: Prefilter map
-        glActiveTexture(GL_TEXTURE11);
-        glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterCube);
-        glUniform1i(glGetUniformLocation(prog, "uPrefilterMap"), 11);
-
-        // Slot 12: BRDF LUT
-        glActiveTexture(GL_TEXTURE12);
-        glBindTexture(GL_TEXTURE_2D, brdfLUT);
-        glUniform1i(glGetUniformLocation(prog, "uBRDFLUT"), 12);
-    }
+    // TODO: Add keyboard shortcuts to toggle these debug modes
 
     // === MVP 矩阵 ===
     Matrix4 modelMat = Matrix4::Translation(Vector3(0, 0, 0)) *
@@ -2780,8 +2923,88 @@ void NclglRenderer::RenderHelmet() {
     glUniform1i(glGetUniformLocation(prog, "uToneMappingMode"), toneMappingMode);
     glUniform1f(glGetUniformLocation(prog, "uAmbientStrength"), ambientStrength);
 
+    // [INSTRUMENTATION] Log draw call details
+    static int frameCount = 0;
+    if (frameCount++ < 5) {  // Log first 5 frames only
+        std::cout << "[DRAW] mesh=Helmet tris=" << helmetMesh->GetTriCount()
+                  << " submeshes=" << helmetMesh->GetSubMeshCount() << "\n";
+    }
+
     // 渲染头盔
     helmetMesh->Draw();
 
     CHECK_GL_ERROR("RenderHelmet");
+}
+
+// ============================================================================
+// WATER SYSTEM
+// ============================================================================
+
+void NclglRenderer::InitWaterSystem() {
+    std::cout << "[RENDER_STAGE] Initializing water system...\n";
+
+    waterRenderer = new WaterRenderer();
+    buoyancy = new Buoyancy();
+
+    // Initialize water renderer with normal maps
+    bool waterInit = waterRenderer->Init(
+        "assets/textures/water/WaterNM1.png",
+        "assets/textures/water/WaterNM2.png"
+    );
+
+    if (!waterInit) {
+        std::cerr << "[ERROR] Failed to initialize water renderer\n";
+        delete waterRenderer;
+        waterRenderer = nullptr;
+        return;
+    }
+
+    // Configure water settings
+    WaterSettings& settings = waterRenderer->GetSettings();
+    settings.radius = 1.5f;
+    settings.fresnel_F0 = 0.02f;
+    settings.deepColor = Vector3(0.0f, 0.25f, 0.35f);
+    settings.absorbCoeff = Vector3(1.5f, 0.7f, 0.3f);
+
+    // Initialize buoyancy system
+    buoyancy->Init(settings.radius, 0.1f);  // radius=1.5, cubeHalfExtent=0.1
+
+    std::cout << "[WATER] Water system initialized successfully\n";
+}
+
+void NclglRenderer::RenderWater() {
+    if (!waterRenderer || !showWater) {
+        return;
+    }
+
+    // Update water renderer
+    waterRenderer->SetWireframe(waterWireframe);
+    waterRenderer->SetDebugFlat(waterDebugFlat);
+
+    // Render water with IBL maps
+    waterRenderer->Render(viewMatrix, projMatrix, camera->GetPosition(),
+                         irradianceCube, prefilterCube);
+}
+
+void NclglRenderer::ShutdownWaterSystem() {
+    if (waterRenderer) {
+        waterRenderer->Shutdown();
+        delete waterRenderer;
+        waterRenderer = nullptr;
+    }
+    if (buoyancy) {
+        delete buoyancy;
+        buoyancy = nullptr;
+    }
+}
+
+// Helper function to get geometry mode name for display
+const char* NclglRenderer::GetGeometryModeName() const {
+    switch (geomMode) {
+        case GeometryMode::WaterSphere: return "WaterSphere";
+        case GeometryMode::Helmet:      return "Helmet";
+        case GeometryMode::TestSphere:  return "Sphere";
+        case GeometryMode::Cube:        return "Cube";
+        default:                        return "Unknown";
+    }
 }

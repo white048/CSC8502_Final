@@ -5,8 +5,11 @@
 #include "Camera.h"
 #include "Matrix4.h"
 
-// Forward declaration
+// Forward declarations
 class UnitCube;
+struct GLTFScene;
+class WaterRenderer;
+class Buoyancy;
 
 // Helper macro for checking OpenGL errors
 #define CHECK_GL_ERROR(stage) NclglRenderer::CheckGLError(__FILE__, __LINE__, stage)
@@ -16,6 +19,15 @@ enum class ShadingMode {
     VertexColor = 0,
     Textured = 1,
     Lighting = 2
+};
+
+// Geometry mode enum - controls which primary model is rendered
+enum class GeometryMode {
+    WaterSphere = 0,
+    Helmet,
+    TestSphere,
+    Cube,
+    Count  // Total number of modes
 };
 
 class NclglRenderer: public OGLRenderer {
@@ -181,7 +193,8 @@ protected:
 
     // glTF Model System
     bool    renderHelmet;        // Toggle to render DamagedHelmet (key 5)
-    Mesh*   helmetMesh;          // DamagedHelmet mesh
+    Mesh*   helmetMesh;          // DamagedHelmet mesh (raw pointer into helmetScene)
+    GLTFScene* helmetScene;      // GLTF scene data (owns the mesh)
     GLuint  helmetAlbedoTex;     // Helmet albedo
     GLuint  helmetNormalTex;     // Helmet normal
     GLuint  helmetMetalRoughTex; // Helmet metallic-roughness
@@ -193,6 +206,7 @@ protected:
     bool    prevKeyStateF6;
     bool    prevKeyStateF7;
     bool    prevKeyStateF8;
+    bool    prevKeyState4;       // Edge-triggered for geometry mode cycling
     float   keyDebounceTimer;
     const float KEY_DEBOUNCE_TIME = 0.2f;  // 200ms debounce
 
@@ -213,4 +227,18 @@ protected:
 
     // Helper to sync PBR uniforms every frame
     void SyncPBRUniforms();
+
+    // Geometry Mode System
+    GeometryMode geomMode;       // Current primary geometry being rendered
+    const char* GetGeometryModeName() const;  // Helper to get mode name for display
+
+    // Water System
+    WaterRenderer* waterRenderer;
+    Buoyancy* buoyancy;
+    bool showWater;              // Toggle water rendering
+    bool waterWireframe;         // Water wireframe mode (H key)
+    bool waterDebugFlat;         // Water flat shading debug (J key)
+    void InitWaterSystem();
+    void RenderWater();
+    void ShutdownWaterSystem();
 };

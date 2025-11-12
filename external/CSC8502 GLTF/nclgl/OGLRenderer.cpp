@@ -200,6 +200,8 @@ OGLRenderer::OGLRenderer(Window &window)	{
 
 	currentShader = 0;							//0 is the 'null' object name for skeletonShader programs...
 
+	std::cout << "[TEX] Using STB-only texture path (SOIL removed)" << std::endl;
+
 	CheckAndLogGLErrors("OGLRenderer::OGLRenderer - post context initialisation");
 
 	// NOTE: SetRenderer is now called manually in main.cpp after GLAD initialization

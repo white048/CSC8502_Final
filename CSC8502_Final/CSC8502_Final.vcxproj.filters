@@ -132,6 +132,7 @@
     <ClCompile Include="..\src\Precompiled\pch.cpp">
       <Filter>src\Precompiled</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Renderer_NGL\UnitCube.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\Core\Interfaces\IComponent.h">
@@ -236,6 +237,7 @@
     <ClInclude Include="..\src\Precompiled\pch.h">
       <Filter>src\Precompiled</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\Renderer_NGL\UnitCube.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\assets\shaders\BasicFrag.glsl">

@@ -25,7 +25,9 @@ _-_-_-_-_-_-_-""  ""
 #include "GL/GL.h"
 #include "KHR/WGLext.h"
 
-#include "SOIL/SOIL.h"
+// STB image loading (SOIL removed - using STB directly)
+// Implementation is in Extra/stb/stb_image_aug.cpp
+#include "Extra/stb/stb_image.h"
 
 #include "Vector4.h"
 #include "Vector3.h"

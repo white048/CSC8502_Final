@@ -150,5 +150,8 @@ bool OGLTexture::LoadTexture(const std::string& filename, char*& outData, uint32
 		return true;
 	}
 
+	// Log failure reason
+	const char* reason = stbi_failure_reason();
+	std::cout << "[TEX] Failed to load texture '" << filename << "': " << (reason ? reason : "unknown error") << std::endl;
 	return false;
 }

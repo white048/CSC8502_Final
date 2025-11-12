@@ -146,6 +146,18 @@ void UploadAttribute(GLuint* id, int numElements, int dataSize, int attribSize, 
 void	Mesh::BufferData()	{
 	glBindVertexArray(arrayObject);
 
+	// [ATTR] Log attribute layout once per mesh upload
+	static bool loggedOnce = false;
+	if (!loggedOnce) {
+		std::cout << "[ATTR] VAO Attribute Layout:\n";
+		std::cout << "  [0] position: offset=0, size=3*float=" << sizeof(Vector3) << " bytes\n";
+		std::cout << "  [1] color:    offset=N/A (separate buffer), size=4*float=" << sizeof(Vector4) << " bytes\n";
+		std::cout << "  [2] normal:   offset=N/A (separate buffer), size=3*float=" << sizeof(Vector3) << " bytes\n";
+		std::cout << "  [3] tangent:  offset=N/A (separate buffer), size=4*float=" << sizeof(Vector4) << " bytes\n";
+		std::cout << "  [4] texCoord: offset=N/A (separate buffer), size=2*float=" << sizeof(Vector2) << " bytes\n";
+		loggedOnce = true;
+	}
+
 	////Buffer vertex data
 	UploadAttribute(&bufferObject[VERTEX_BUFFER], numVertices, sizeof(Vector3), 3, VERTEX_BUFFER, vertices, "Positions");
 
@@ -188,7 +200,14 @@ void	Mesh::BufferData()	{
 
 		glObjectLabel(GL_BUFFER, bufferObject[INDEX_BUFFER], -1, "Indices");
 	}
-	glBindVertexArray(0);	
+
+	// [ATTR] Log per-mesh attribute presence
+	std::cout << "[ATTR] Mesh uploaded: hasTangent=" << (tangents ? "true" : "false")
+	          << " hasColor=" << (colours ? "true" : "false")
+	          << " hasTexCoord=" << (textureCoords ? "true" : "false")
+	          << " hasNormal=" << (normals ? "true" : "false") << "\n";
+
+	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }

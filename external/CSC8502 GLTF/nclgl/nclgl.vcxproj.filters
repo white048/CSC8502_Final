@@ -37,6 +37,7 @@
     </ClCompile>
     <ClCompile Include="Extra\OGLTexture.cpp" />
     <ClCompile Include="Camera.cpp" />
+    <ClCompile Include="Extra\stb\stb_image_aug.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="common.h" />
