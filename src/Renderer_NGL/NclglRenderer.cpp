@@ -110,6 +110,8 @@ NclglRenderer::NclglRenderer(Window& parent)
     , pbrRoughTex(0)
     , useIBL(true)               // Default: IBL enabled
     , showSkybox(true)           // Default: show skybox
+    , skyUseSixFace(true)        // Default: use six-face cubemap
+    , skyboxCube6(0)
     , envEquirectTex(0)
     , envCubeMap(0)
     , irradianceCube(0)
@@ -130,7 +132,13 @@ NclglRenderer::NclglRenderer(Window& parent)
     , helmetNormalTex(0)
     , helmetMetalRoughTex(0)
     , helmetAOTex(0)
-    , helmetEmissiveTex(0) {
+    , helmetEmissiveTex(0)
+    , prevKeyStateF5(false)
+    , prevKeyStateF6(false)
+    , prevKeyStateF7(false)
+    , prevKeyStateF8(false)
+    , keyDebounceTimer(0.0f)
+    , currentBoundFBO(0) {
 }
 
 NclglRenderer::~NclglRenderer(void) {
@@ -171,6 +179,7 @@ NclglRenderer::~NclglRenderer(void) {
     if (pbrRoughTex) glDeleteTextures(1, &pbrRoughTex);
 
     // Delete IBL textures
+    if (skyboxCube6) glDeleteTextures(1, &skyboxCube6);
     if (envEquirectTex) glDeleteTextures(1, &envEquirectTex);
     if (envCubeMap) glDeleteTextures(1, &envCubeMap);
     if (irradianceCube) glDeleteTextures(1, &irradianceCube);
@@ -603,6 +612,84 @@ static GLuint LoadTextureFromFile(const std::string& path, bool useSRGB = false)
     return texID;
 }
 
+// Load six-face cubemap from folder
+// dir: path to folder ending with /, e.g., "assets/textures/envmap_interstellar/"
+// Files must be named: *_rt.tga, *_lf.tga, *_up.tga, *_dn.tga, *_bk.tga, *_ft.tga
+GLuint LoadCubemapFromFolder(const std::string& dir) {
+    std::cout << "[SKY] Loading six-face cubemap from: " << dir << "\n";
+
+    // Define face names and their corresponding OpenGL targets
+    struct CubeFace {
+        std::string suffix;
+        GLenum target;
+        const char* name;
+    };
+
+    CubeFace faces[6] = {
+        {"rt.tga", GL_TEXTURE_CUBE_MAP_POSITIVE_X, "POSITIVE_X (right)"},
+        {"lf.tga", GL_TEXTURE_CUBE_MAP_NEGATIVE_X, "NEGATIVE_X (left)"},
+        {"up.tga", GL_TEXTURE_CUBE_MAP_POSITIVE_Y, "POSITIVE_Y (up)"},
+        {"dn.tga", GL_TEXTURE_CUBE_MAP_NEGATIVE_Y, "NEGATIVE_Y (down)"},
+        {"bk.tga", GL_TEXTURE_CUBE_MAP_POSITIVE_Z, "POSITIVE_Z (back)"},
+        {"ft.tga", GL_TEXTURE_CUBE_MAP_NEGATIVE_Z, "NEGATIVE_Z (front)"}
+    };
+
+    // Generate cubemap texture
+    GLuint texID = 0;
+    glGenTextures(1, &texID);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, texID);
+
+    bool allLoaded = true;
+
+    // Load each face
+    for (int i = 0; i < 6; ++i) {
+        // Construct path: find the prefix before the suffix
+        // First, look for any file matching *_suffix pattern
+        std::string pattern = dir + "*_" + faces[i].suffix;
+
+        // For interstellar, construct the full path
+        std::string baseName = "interstellar";
+        std::string fullPath = dir + baseName + "_" + faces[i].suffix;
+
+        int width, height, channels;
+        unsigned char* data = SOIL_load_image(fullPath.c_str(), &width, &height, &channels, SOIL_LOAD_RGBA);
+
+        if (data) {
+            std::cout << "[SKY] Loaded " << baseName << "_" << faces[i].suffix
+                      << " (" << width << "x" << height << ") -> " << faces[i].name << "\n";
+
+            // Use GL_SRGB8_ALPHA8 for automatic gamma correction
+            glTexImage2D(faces[i].target, 0, GL_SRGB8_ALPHA8, width, height, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, data);
+
+            SOIL_free_image_data(data);
+        } else {
+            std::cerr << "[SKY] FAILED to load: " << fullPath << "\n";
+            std::cerr << "[SOIL] Error: " << SOIL_last_result() << "\n";
+            allLoaded = false;
+        }
+    }
+
+    if (!allLoaded) {
+        std::cerr << "[SKY] Failed to load one or more cubemap faces, cleaning up\n";
+        glDeleteTextures(1, &texID);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+        return 0;
+    }
+
+    // Set texture parameters
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+
+    std::cout << "[SKY] Six-face cubemap created successfully (texID=" << texID << ")\n";
+    return texID;
+}
+
 void NclglRenderer::LoadPBRTextures() {
     std::cout << "[PBR] Loading Metal053B textures...\n";
 
@@ -762,6 +849,10 @@ void NclglRenderer::LoadAssets() {
     } else {
         std::cout << "[Skybox] Shader loaded successfully\n";
     }
+
+    // Load six-face cubemap for skybox
+    skyboxCube6 = LoadCubemapFromFolder("assets/textures/envmap_interstellar/");
+    std::cout << "[SKY] Six-face cubemap texture ID=" << skyboxCube6 << "\n";
 
     // Perform IBL precomputation
     IBL_Precompute();
@@ -1014,12 +1105,63 @@ void NclglRenderer::RenderSphere() {
     glUseProgram(0);
 }
 
+// ============================================================================
+// PBR UNIFORM SYNC - Call every frame to ensure shader state consistency
+// ============================================================================
+
+void NclglRenderer::SyncPBRUniforms() {
+    if (!pbrShader || !pbrShader->LoadSuccess()) {
+        return;
+    }
+
+    GLuint prog = pbrShader->GetProgram();
+    glUseProgram(prog);
+
+    // Sync IBL toggle
+    GLint locUseIBL = glGetUniformLocation(prog, "uUseIBL");
+    if (locUseIBL >= 0) {
+        glUniform1i(locUseIBL, useIBL ? 1 : 0);
+    }
+
+    // Sync invert green toggle
+    GLint locInvertGreen = glGetUniformLocation(prog, "uInvertGreen");
+    if (locInvertGreen >= 0) {
+        glUniform1i(locInvertGreen, invertNormalGreen ? 1 : 0);
+    }
+
+    // Bind IBL textures to fixed slots if IBL is enabled
+    if (useIBL && irradianceCube && prefilterCube && brdfLUT) {
+        GLint locIrradiance = glGetUniformLocation(prog, "uIrradianceMap");
+        GLint locPrefilter = glGetUniformLocation(prog, "uPrefilterMap");
+        GLint locBRDF = glGetUniformLocation(prog, "uBRDFLUT");
+
+        if (locIrradiance >= 0) {
+            glActiveTexture(GL_TEXTURE10);
+            glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceCube);
+            glUniform1i(locIrradiance, 10);
+        }
+        if (locPrefilter >= 0) {
+            glActiveTexture(GL_TEXTURE11);
+            glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterCube);
+            glUniform1i(locPrefilter, 11);
+        }
+        if (locBRDF >= 0) {
+            glActiveTexture(GL_TEXTURE12);
+            glBindTexture(GL_TEXTURE_2D, brdfLUT);
+            glUniform1i(locBRDF, 12);
+        }
+    }
+}
+
 void NclglRenderer::RenderScene() {
     // ========================================================================
     // STRICT 3-STAGE RENDERING PIPELINE
     // ========================================================================
 
-    // Stage 0: Validate PBR textures (auto-fallback to Phong if missing)
+    // Stage 0: Sync PBR uniforms every frame (ensures F5/F8 changes propagate)
+    SyncPBRUniforms();
+
+    // Stage 0b: Validate PBR textures (auto-fallback to Phong if missing)
     if (usePBR && renderSphere) {
         bool texturesValid = glIsTexture(pbrAlbedoTex) && glIsTexture(pbrNormalTex) &&
                              glIsTexture(pbrMetalTex) && glIsTexture(pbrRoughTex);
@@ -1034,11 +1176,11 @@ void NclglRenderer::RenderScene() {
 
     // Stage 1: BEGIN FRAME
     if (doPostProcess) {
-        // Render to FBO
-        glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+        // Render to FBO (use BindFBO to avoid redundant binding)
+        BindFBO(postProcessFBO);
     } else {
         // Render to default framebuffer
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        BindFBO(0);
     }
 
     glViewport(0, 0, width, height);
@@ -1077,7 +1219,7 @@ void NclglRenderer::RenderScene() {
     // Stage 3: POST-PROCESSING (if enabled and FBO ready)
     if (doPostProcess) {
         // Bind default framebuffer and render FBO texture to fullscreen quad
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        BindFBO(0);
         glViewport(0, 0, width, height);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -1327,8 +1469,8 @@ void NclglRenderer::CreatePostProcessFBO() {
     glGenTextures(1, &postProcessTexture);
     glGenRenderbuffers(1, &postProcessDepthRBO);
 
-    // Bind FBO
-    glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+    // Bind FBO (use BindFBO)
+    BindFBO(postProcessFBO);
 
     // Create color texture attachment
     glBindTexture(GL_TEXTURE_2D, postProcessTexture);
@@ -1357,7 +1499,7 @@ void NclglRenderer::CreatePostProcessFBO() {
     }
 
     // Unbind FBO
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    BindFBO(0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
 
@@ -1385,6 +1527,17 @@ void NclglRenderer::CheckGLError(const char* file, int line, const char* stage) 
         }
         std::cerr << "[GL_ERROR] " << errorStr << " (0x" << std::hex << err << std::dec
                   << ") at " << file << ":" << line << " in " << stage << std::endl;
+    }
+}
+
+// ============================================================================
+// FBO BINDING DEDUPLICATION - Eliminate redundant FBO bindings
+// ============================================================================
+
+void NclglRenderer::BindFBO(GLuint fbo) {
+    if (currentBoundFBO != fbo) {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        currentBoundFBO = fbo;
     }
 }
 
@@ -1481,16 +1634,52 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
         std::cout << "[Input] FPS overlay in title: " << (showFpsInTitle ? "ON" : "OFF") << std::endl;
     }
 
-    // F5: Toggle IBL
-    if (kb->KeyTriggered(KEYBOARD_F5)) {
-        useIBL = !useIBL;
-        std::cout << "[IBL] useIBL: " << (useIBL ? "ON" : "OFF") << std::endl;
+    // ============================================================================
+    // EDGE-TRIGGERED INPUT WITH DEBOUNCING FOR F5/F6/F7/F8
+    // ============================================================================
+
+    // Update debounce timer
+    if (keyDebounceTimer > 0.0f) {
+        keyDebounceTimer -= msec * 0.001f;  // Convert msec to seconds
     }
 
-    // F6: Toggle Skybox
-    if (kb->KeyTriggered(KEYBOARD_F6)) {
-        showSkybox = !showSkybox;
-        std::cout << "[Skybox] showSkybox: " << (showSkybox ? "ON" : "OFF") << std::endl;
+    // Only process key changes if debounce timer expired
+    if (keyDebounceTimer <= 0.0f) {
+        // F5: Toggle IBL (edge-triggered)
+        bool currentF5 = kb->KeyDown(KEYBOARD_F5);
+        if (currentF5 && !prevKeyStateF5) {
+            useIBL = !useIBL;
+            std::cout << "[KEY] F5 useIBL=" << (useIBL ? "ON" : "OFF") << "\n";
+            keyDebounceTimer = KEY_DEBOUNCE_TIME;
+        }
+        prevKeyStateF5 = currentF5;
+
+        // F6: Toggle Skybox (edge-triggered)
+        bool currentF6 = kb->KeyDown(KEYBOARD_F6);
+        if (currentF6 && !prevKeyStateF6) {
+            showSkybox = !showSkybox;
+            std::cout << "[KEY] F6 showSkybox=" << (showSkybox ? "ON" : "OFF") << "\n";
+            keyDebounceTimer = KEY_DEBOUNCE_TIME;
+        }
+        prevKeyStateF6 = currentF6;
+
+        // F7: Toggle Skybox Source (edge-triggered)
+        bool currentF7 = kb->KeyDown(KEYBOARD_F7);
+        if (currentF7 && !prevKeyStateF7) {
+            skyUseSixFace = !skyUseSixFace;
+            std::cout << "[KEY] F7 skyUseSixFace=" << (skyUseSixFace ? "ON (six-face)" : "OFF (IBL envCubeMap)") << "\n";
+            keyDebounceTimer = KEY_DEBOUNCE_TIME;
+        }
+        prevKeyStateF7 = currentF7;
+
+        // F8: Toggle Normal Green Invert (edge-triggered) - replaces Shift+N
+        bool currentF8 = kb->KeyDown(KEYBOARD_F8);
+        if (currentF8 && !prevKeyStateF8) {
+            invertNormalGreen = !invertNormalGreen;
+            std::cout << "[KEY] F8 invertGreen=" << (invertNormalGreen ? "ON (DX mode)" : "OFF (OpenGL mode)") << "\n";
+            keyDebounceTimer = KEY_DEBOUNCE_TIME;
+        }
+        prevKeyStateF8 = currentF8;
     }
 
     // R: Reset camera
@@ -1592,7 +1781,7 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
         std::cout << "[Shading] Mode: " << (usePBR ? "PBR" : "PHONG") << "\n";
     }
 
-    // N: Toggle normal mapping
+    // N: Toggle normal mapping (Shift+N moved to F8)
     if (kb->KeyTriggered(KEYBOARD_N)) {
         useNormalMap = !useNormalMap;
         std::cout << "[NormalMap] " << (useNormalMap ? "ENABLED" : "DISABLED") << "\n";
@@ -1922,7 +2111,7 @@ void NclglRenderer::CreateCaptureFBO() {
     glGenFramebuffers(1, &captureFBO);
     glGenRenderbuffers(1, &captureRBO);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+    BindFBO(captureFBO);
     glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 512, 512);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureRBO);
@@ -1932,7 +2121,7 @@ void NclglRenderer::CreateCaptureFBO() {
         std::cout << "[ERROR] Capture FBO incomplete: 0x" << std::hex << status << std::dec << "\n";
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    BindFBO(0);
     CHECK_GL_ERROR("CreateCaptureFBO");
 }
 
@@ -1947,8 +2136,8 @@ void NclglRenderer::CaptureToCubemap(Shader* shader, GLuint targetCubemap, int r
         return;
     }
 
-    // Setup FBO and RBO
-    glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+    // Setup FBO and RBO (use BindFBO to avoid redundant bindings)
+    BindFBO(captureFBO);
     glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, resolution, resolution);
 
@@ -1975,7 +2164,7 @@ void NclglRenderer::CaptureToCubemap(Shader* shader, GLuint targetCubemap, int r
     }
 
     // Unbind FBO once at the end
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    BindFBO(0);
 
     // Generate mipmaps if requested
     if (generateMips) {
@@ -2097,7 +2286,7 @@ void NclglRenderer::IBL_Precompute() {
             glViewport(0, 0, mipWidth, mipHeight);
             glUniform1f(glGetUniformLocation(shPrefilter->GetProgram(), "uRoughness"), roughness);
 
-            glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+            BindFBO(captureFBO);
             for (int i = 0; i < 6; ++i) {
                 glUniformMatrix4fv(glGetUniformLocation(shPrefilter->GetProgram(), "projection"), 1, false, (float*)&captureProj);
                 glUniformMatrix4fv(glGetUniformLocation(shPrefilter->GetProgram(), "view"), 1, false, (float*)&captureViews[i]);
@@ -2107,7 +2296,7 @@ void NclglRenderer::IBL_Precompute() {
             }
         }
         // Unbind FBO once after all mip levels
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        BindFBO(0);
         std::cout << "[IBL]   prefilter: 128^2 RGB16F, mips=5\n";
     } else {
         std::cout << "[ERROR] Failed to load Prefilter shader\n";
@@ -2126,7 +2315,7 @@ void NclglRenderer::IBL_Precompute() {
 
     shBRDF = new Shader("BRDF_Integrate_Vert.glsl", "BRDF_Integrate_Frag.glsl");
     if (shBRDF->LoadSuccess()) {
-        glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+        BindFBO(captureFBO);
         glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 512, 512);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, brdfLUT, 0);
@@ -2140,7 +2329,7 @@ void NclglRenderer::IBL_Precompute() {
             screenQuad->Draw();
         }
 
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        BindFBO(0);
         std::cout << "[IBL]   brdfLUT: 512^2 RG16F\n";
     } else {
         std::cout << "[ERROR] Failed to load BRDF shader\n";
@@ -2222,12 +2411,33 @@ void NclglRenderer::IBL_ValidateTextures() {
 }
 
 void NclglRenderer::RenderSkybox() {
-    if (!showSkybox || !skyboxShader || !envCubeMap || !unitCube) {
+    if (!showSkybox || !skyboxShader || !unitCube) {
         static bool logged = false;
         if (!logged && showSkybox) {
-            if (!envCubeMap) std::cerr << "[SKYBOX] envCubeMap is NULL (ID=" << envCubeMap << ")\n";
             if (!skyboxShader) std::cerr << "[SKYBOX] skyboxShader is NULL\n";
             if (!unitCube) std::cerr << "[SKYBOX] unitCube is NULL\n";
+            logged = true;
+        }
+        return;
+    }
+
+    // Determine which cubemap to use
+    GLuint texToUse = 0;
+    const char* source = "";
+    if (skyUseSixFace && skyboxCube6) {
+        texToUse = skyboxCube6;
+        source = "sixface";
+    } else if (envCubeMap) {
+        texToUse = envCubeMap;
+        source = "env";
+    }
+
+    if (!texToUse) {
+        static bool logged = false;
+        if (!logged) {
+            std::cerr << "[SKYBOX] No valid cubemap texture available\n";
+            if (skyUseSixFace && !skyboxCube6) std::cerr << "[SKYBOX] skyboxCube6 is NULL\n";
+            if (!skyUseSixFace && !envCubeMap) std::cerr << "[SKYBOX] envCubeMap is NULL\n";
             logged = true;
         }
         return;
@@ -2236,6 +2446,16 @@ void NclglRenderer::RenderSkybox() {
     if (!skyboxShader->LoadSuccess()) {
         std::cerr << "[SKYBOX] Shader failed to load\n";
         return;
+    }
+
+    // Log skybox draw info (once per frame is fine, but we'll only log changes)
+    static bool lastSkyUseSixFace = skyUseSixFace;
+    static GLuint lastTexID = 0;
+    if (lastSkyUseSixFace != skyUseSixFace || lastTexID != texToUse) {
+        std::cout << "[SKY] draw source=" << source << ", tex=" << texToUse
+                  << ", shader=" << skyboxShader->GetProgram() << "\n";
+        lastSkyUseSixFace = skyUseSixFace;
+        lastTexID = texToUse;
     }
 
     // Save depth state
@@ -2257,16 +2477,14 @@ void NclglRenderer::RenderSkybox() {
     skyView.values[13] = 0;
     skyView.values[14] = 0;
 
-    // Bind uniforms
+    // Bind uniforms (using standard names)
     glUniformMatrix4fv(glGetUniformLocation(prog, "uProj"), 1, false, (float*)&projMatrix);
     glUniformMatrix4fv(glGetUniformLocation(prog, "uView"), 1, false, (float*)&skyView);
 
-    // Bind envCubeMap to texture unit 0
+    // Bind selected cubemap to texture unit 0
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, envCubeMap);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, texToUse);
     glUniform1i(glGetUniformLocation(prog, "uSkybox"), 0);
-    glUniform1f(glGetUniformLocation(prog, "uExposure"), exposure);
-    glUniform1i(glGetUniformLocation(prog, "uToneMappingMode"), toneMappingMode);
 
     // Draw unit cube
     unitCube->Draw();

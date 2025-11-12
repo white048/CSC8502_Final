@@ -160,6 +160,8 @@ protected:
     // IBL System
     bool    useIBL;              // Toggle IBL (F5)
     bool    showSkybox;          // Toggle skybox display (F6)
+    bool    skyUseSixFace;       // Toggle skybox source: true=six-face cubemap, false=envCubeMap (F7)
+    GLuint  skyboxCube6;         // Six-face cubemap texture (loaded from folder)
     GLuint  envEquirectTex;      // HDR equirectangular 2D texture
     GLuint  envCubeMap;          // Environment cubemap (128^2 RGB16F)
     GLuint  irradianceCube;      // Irradiance cubemap (32^2 RGB16F)
@@ -186,6 +188,18 @@ protected:
     GLuint  helmetAOTex;         // Helmet ambient occlusion
     GLuint  helmetEmissiveTex;   // Helmet emissive
 
+    // Input system - edge-triggered with debouncing
+    bool    prevKeyStateF5;
+    bool    prevKeyStateF6;
+    bool    prevKeyStateF7;
+    bool    prevKeyStateF8;
+    float   keyDebounceTimer;
+    const float KEY_DEBOUNCE_TIME = 0.2f;  // 200ms debounce
+
+    // FBO binding deduplication
+    GLuint  currentBoundFBO;
+    void    BindFBO(GLuint fbo);
+
     // IBL Methods
     void LoadHDRToTexture2D(const std::string& path);
     void CreateCaptureFBO();
@@ -195,4 +209,7 @@ protected:
     void RenderSkybox();
     void LoadDamagedHelmet();
     void RenderHelmet();
+
+    // Helper to sync PBR uniforms every frame
+    void SyncPBRUniforms();
 };
