@@ -199,6 +199,7 @@ protected:
     // FBO binding deduplication
     GLuint  currentBoundFBO;
     void    BindFBO(GLuint fbo);
+    void    BindFBO(GLenum target, GLuint fbo);  // [FIX] Overload with explicit target
 
     // IBL Methods
     void LoadHDRToTexture2D(const std::string& path);

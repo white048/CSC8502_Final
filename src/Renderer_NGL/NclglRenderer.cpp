@@ -11,6 +11,7 @@
 #include <vector>
 #include <cmath>
 #include <chrono>
+#include <limits>
 #include <glad.h>
 #include <SOIL.h>
 
@@ -987,6 +988,13 @@ void NclglRenderer::RenderSphere() {
     GLuint prog = pbrShader->GetProgram();
     glUseProgram(prog);
 
+    // [FIX] Debug: ALWAYS print to verify shader is active (required for F5/F8 testing)
+    GLint locUseIBL = glGetUniformLocation(prog, "uUseIBL");
+    GLint locInvertGreen = glGetUniformLocation(prog, "uInvertGreen");
+    std::cout << "[DBG] PBR prog=" << prog
+              << " loc(uUseIBL)=" << locUseIBL
+              << " loc(uInvertGreen)=" << locInvertGreen << "\n";
+
     // Set MVP uniforms
     GLint locP = glGetUniformLocation(prog, "projMatrix");
     GLint locV = glGetUniformLocation(prog, "viewMatrix");
@@ -1054,39 +1062,44 @@ void NclglRenderer::RenderSphere() {
     GLint locAmbient = glGetUniformLocation(prog, "uAmbientStrength");
     GLint locLightIntensity = glGetUniformLocation(prog, "uLightIntensity");
     GLint locManualGamma = glGetUniformLocation(prog, "uManualGamma");
-    GLint locInvertGreen = glGetUniformLocation(prog, "uInvertGreen");
 
     if (locExposure >= 0) glUniform1f(locExposure, exposure);
     if (locToneMode >= 0) glUniform1i(locToneMode, toneMappingMode);
     if (locAmbient >= 0) glUniform1f(locAmbient, ambientStrength);
     if (locLightIntensity >= 0) glUniform1f(locLightIntensity, lightIntensity);
     if (locManualGamma >= 0) glUniform1i(locManualGamma, useManualGamma ? 1 : 0);
-    if (locInvertGreen >= 0) glUniform1i(locInvertGreen, invertNormalGreen ? 1 : 0);
 
-    // Set IBL uniforms and textures (units 10, 11, 12)
-    GLint locUseIBL = glGetUniformLocation(prog, "uUseIBL");
-    if (locUseIBL >= 0) glUniform1i(locUseIBL, useIBL ? 1 : 0);
+    // [FIX] Set uInvertGreen (int) - F8 toggle
+    if (locInvertGreen >= 0) {
+        glUniform1i(locInvertGreen, invertNormalGreen ? 1 : 0);
+        std::cout << "[DBG] Set uInvertGreen = " << (invertNormalGreen ? 1 : 0) << "\n";
+    }
 
-    if (useIBL && irradianceCube && prefilterCube && brdfLUT) {
-        GLint locIrradiance = glGetUniformLocation(prog, "uIrradianceMap");
-        GLint locPrefilter = glGetUniformLocation(prog, "uPrefilterMap");
-        GLint locBRDF = glGetUniformLocation(prog, "uBRDFLUT");
+    // [FIX] Set uUseIBL (int) - F5 toggle
+    if (locUseIBL >= 0) {
+        glUniform1i(locUseIBL, useIBL ? 1 : 0);
+        std::cout << "[DBG] Set uUseIBL = " << (useIBL ? 1 : 0) << "\n";
+    }
 
-        if (locIrradiance >= 0) {
-            glActiveTexture(GL_TEXTURE10);
-            glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceCube);
-            glUniform1i(locIrradiance, 10);
-        }
-        if (locPrefilter >= 0) {
-            glActiveTexture(GL_TEXTURE11);
-            glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterCube);
-            glUniform1i(locPrefilter, 11);
-        }
-        if (locBRDF >= 0) {
-            glActiveTexture(GL_TEXTURE12);
-            glBindTexture(GL_TEXTURE_2D, brdfLUT);
-            glUniform1i(locBRDF, 12);
-        }
+    // [FIX] ALWAYS bind IBL textures (units 10, 11, 12) to prevent driver optimization
+    GLint locIrradiance = glGetUniformLocation(prog, "uIrradianceMap");
+    GLint locPrefilter = glGetUniformLocation(prog, "uPrefilterMap");
+    GLint locBRDF = glGetUniformLocation(prog, "uBRDFLUT");
+
+    if (locIrradiance >= 0 && irradianceCube) {
+        glActiveTexture(GL_TEXTURE10);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceCube);
+        glUniform1i(locIrradiance, 10);
+    }
+    if (locPrefilter >= 0 && prefilterCube) {
+        glActiveTexture(GL_TEXTURE11);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterCube);
+        glUniform1i(locPrefilter, 11);
+    }
+    if (locBRDF >= 0 && brdfLUT) {
+        glActiveTexture(GL_TEXTURE12);
+        glBindTexture(GL_TEXTURE_2D, brdfLUT);
+        glUniform1i(locBRDF, 12);
     }
 
     // Draw sphere
@@ -1538,6 +1551,29 @@ void NclglRenderer::BindFBO(GLuint fbo) {
     if (currentBoundFBO != fbo) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         currentBoundFBO = fbo;
+    }
+}
+
+// [FIX] Overload to support explicit target parameter (for READ_FRAMEBUFFER, etc.)
+void NclglRenderer::BindFBO(GLenum target, GLuint fbo) {
+    static GLuint lastDraw = UINT_MAX;
+    static GLuint lastRead = UINT_MAX;
+
+    if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) {
+        if (lastDraw != fbo) {
+            glBindFramebuffer(target, fbo);
+            lastDraw = fbo;
+            currentBoundFBO = fbo;
+            if (fbo == 0) lastRead = 0;
+        }
+    } else if (target == GL_READ_FRAMEBUFFER) {
+        if (lastRead != fbo) {
+            glBindFramebuffer(target, fbo);
+            lastRead = fbo;
+            if (fbo == 0) lastDraw = 0;
+        }
+    } else {
+        glBindFramebuffer(target, fbo);
     }
 }
 
@@ -2111,7 +2147,7 @@ void NclglRenderer::CreateCaptureFBO() {
     glGenFramebuffers(1, &captureFBO);
     glGenRenderbuffers(1, &captureRBO);
 
-    BindFBO(captureFBO);
+    BindFBO(GL_FRAMEBUFFER, captureFBO);
     glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 512, 512);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureRBO);
@@ -2121,7 +2157,7 @@ void NclglRenderer::CreateCaptureFBO() {
         std::cout << "[ERROR] Capture FBO incomplete: 0x" << std::hex << status << std::dec << "\n";
     }
 
-    BindFBO(0);
+    BindFBO(GL_FRAMEBUFFER, 0);
     CHECK_GL_ERROR("CreateCaptureFBO");
 }
 
@@ -2137,7 +2173,7 @@ void NclglRenderer::CaptureToCubemap(Shader* shader, GLuint targetCubemap, int r
     }
 
     // Setup FBO and RBO (use BindFBO to avoid redundant bindings)
-    BindFBO(captureFBO);
+    BindFBO(GL_FRAMEBUFFER, captureFBO);
     glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, resolution, resolution);
 
@@ -2164,7 +2200,7 @@ void NclglRenderer::CaptureToCubemap(Shader* shader, GLuint targetCubemap, int r
     }
 
     // Unbind FBO once at the end
-    BindFBO(0);
+    BindFBO(GL_FRAMEBUFFER, 0);
 
     // Generate mipmaps if requested
     if (generateMips) {
@@ -2286,7 +2322,7 @@ void NclglRenderer::IBL_Precompute() {
             glViewport(0, 0, mipWidth, mipHeight);
             glUniform1f(glGetUniformLocation(shPrefilter->GetProgram(), "uRoughness"), roughness);
 
-            BindFBO(captureFBO);
+            BindFBO(GL_FRAMEBUFFER, captureFBO);
             for (int i = 0; i < 6; ++i) {
                 glUniformMatrix4fv(glGetUniformLocation(shPrefilter->GetProgram(), "projection"), 1, false, (float*)&captureProj);
                 glUniformMatrix4fv(glGetUniformLocation(shPrefilter->GetProgram(), "view"), 1, false, (float*)&captureViews[i]);
@@ -2296,7 +2332,7 @@ void NclglRenderer::IBL_Precompute() {
             }
         }
         // Unbind FBO once after all mip levels
-        BindFBO(0);
+        BindFBO(GL_FRAMEBUFFER, 0);
         std::cout << "[IBL]   prefilter: 128^2 RGB16F, mips=5\n";
     } else {
         std::cout << "[ERROR] Failed to load Prefilter shader\n";
@@ -2315,7 +2351,7 @@ void NclglRenderer::IBL_Precompute() {
 
     shBRDF = new Shader("BRDF_Integrate_Vert.glsl", "BRDF_Integrate_Frag.glsl");
     if (shBRDF->LoadSuccess()) {
-        BindFBO(captureFBO);
+        BindFBO(GL_FRAMEBUFFER, captureFBO);
         glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 512, 512);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, brdfLUT, 0);
@@ -2329,7 +2365,7 @@ void NclglRenderer::IBL_Precompute() {
             screenQuad->Draw();
         }
 
-        BindFBO(0);
+        BindFBO(GL_FRAMEBUFFER, 0);
         std::cout << "[IBL]   brdfLUT: 512^2 RG16F\n";
     } else {
         std::cout << "[ERROR] Failed to load BRDF shader\n";
@@ -2464,6 +2500,12 @@ void NclglRenderer::RenderSkybox() {
     GLenum depthFunc;
     glGetIntegerv(GL_DEPTH_FUNC, (GLint*)&depthFunc);
 
+    // [FIX F6/F7] Save and disable culling for skybox
+    GLboolean cullEnabled = glIsEnabled(GL_CULL_FACE);
+    if (cullEnabled) {
+        glDisable(GL_CULL_FACE);
+    }
+
     // Setup skybox rendering: depth mask off, depth func LEQUAL
     glDepthMask(GL_FALSE);
     glDepthFunc(GL_LEQUAL);
@@ -2481,6 +2523,12 @@ void NclglRenderer::RenderSkybox() {
     glUniformMatrix4fv(glGetUniformLocation(prog, "uProj"), 1, false, (float*)&projMatrix);
     glUniformMatrix4fv(glGetUniformLocation(prog, "uView"), 1, false, (float*)&skyView);
 
+    // [FIX] Set uSkyboxDebug (int) for F6 visibility testing
+    GLint locDebug = glGetUniformLocation(prog, "uSkyboxDebug");
+    if (locDebug >= 0) {
+        glUniform1i(locDebug, 0); // 0=normal rendering, 1=magenta debug
+    }
+
     // Bind selected cubemap to texture unit 0
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_CUBE_MAP, texToUse);
@@ -2492,6 +2540,11 @@ void NclglRenderer::RenderSkybox() {
     // Restore depth state
     glDepthMask(depthMask);
     glDepthFunc(depthFunc);
+
+    // [FIX F6/F7] Restore culling state
+    if (cullEnabled) {
+        glEnable(GL_CULL_FACE);
+    }
 
     CHECK_GL_ERROR("RenderSkybox");
 }
@@ -2644,39 +2697,45 @@ void NclglRenderer::RenderHelmet() {
     BindShader(pbrShader);
     GLuint prog = pbrShader->GetProgram();
 
-    // === 纹理绑定（PBR MR 工作流）===
+    // [FIX] Debug: Check if uniforms are available
+    GLint locUseIBL = glGetUniformLocation(prog, "uUseIBL");
+    GLint locInvertGreen = glGetUniformLocation(prog, "uInvertGreen");
+    static bool loggedOnce = false;
+    if (!loggedOnce) {
+        std::cout << "[DBG] RenderHelmet prog=" << prog
+                  << " loc(uUseIBL)=" << locUseIBL
+                  << " loc(uInvertGreen)=" << locInvertGreen << "\n";
+        loggedOnce = true;
+    }
+
+    // === 纹理绑定（使用与 RenderSphere 一致的 uniform 名称）===
     // Slot 0: Albedo (sRGB)
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, helmetAlbedoTex);
-    glUniform1i(glGetUniformLocation(prog, "uAlbedoMap"), 0);
+    glUniform1i(glGetUniformLocation(prog, "uAlbedoTex"), 0);
 
     // Slot 1: Normal map
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, helmetNormalTex);
-    glUniform1i(glGetUniformLocation(prog, "uNormalMap"), 1);
+    glUniform1i(glGetUniformLocation(prog, "uNormalTex"), 1);
 
     // Slot 2: Metallic map (B channel from MetalRough texture)
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, helmetMetalRoughTex);
-    glUniform1i(glGetUniformLocation(prog, "uMetallicMap"), 2);
+    glUniform1i(glGetUniformLocation(prog, "uMetalTex"), 2);
 
     // Slot 3: Roughness map (G channel from MetalRough texture)
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, helmetMetalRoughTex);  // Same texture as metallic
-    glUniform1i(glGetUniformLocation(prog, "uRoughnessMap"), 3);
+    glUniform1i(glGetUniformLocation(prog, "uRoughTex"), 3);
 
-    // Slot 4: AO map (optional)
-    glActiveTexture(GL_TEXTURE4);
-    glBindTexture(GL_TEXTURE_2D, helmetAOTex);
-    glUniform1i(glGetUniformLocation(prog, "uAOMap"), 4);
+    // [FIX] Set uUseIBL (int) - F5 toggle
+    if (locUseIBL >= 0) {
+        glUniform1i(locUseIBL, useIBL ? 1 : 0);
+    }
 
-    // Slot 5: Emissive map (optional)
-    glActiveTexture(GL_TEXTURE5);
-    glBindTexture(GL_TEXTURE_2D, helmetEmissiveTex);
-    glUniform1i(glGetUniformLocation(prog, "uEmissiveMap"), 5);
-
-    // === IBL 纹理绑定 ===
-    if (useIBL && irradianceCube && prefilterCube && brdfLUT) {
+    // [FIX] ALWAYS bind IBL textures (units 10, 11, 12) to prevent driver optimization
+    if (irradianceCube && prefilterCube && brdfLUT) {
         // Slot 10: Irradiance map
         glActiveTexture(GL_TEXTURE10);
         glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceCube);
@@ -2691,10 +2750,6 @@ void NclglRenderer::RenderHelmet() {
         glActiveTexture(GL_TEXTURE12);
         glBindTexture(GL_TEXTURE_2D, brdfLUT);
         glUniform1i(glGetUniformLocation(prog, "uBRDFLUT"), 12);
-
-        glUniform1i(glGetUniformLocation(prog, "uUseIBL"), 1);
-    } else {
-        glUniform1i(glGetUniformLocation(prog, "uUseIBL"), 0);
     }
 
     // === MVP 矩阵 ===
@@ -2715,7 +2770,12 @@ void NclglRenderer::RenderHelmet() {
 
     // === 材质参数 ===
     glUniform1i(glGetUniformLocation(prog, "uUseNormalMap"), useNormalMap ? 1 : 0);
-    glUniform1i(glGetUniformLocation(prog, "uInvertNormalGreen"), invertNormalGreen ? 1 : 0);
+
+    // [FIX F8] Set uInvertGreen (int) - must match shader uniform name
+    if (locInvertGreen >= 0) {
+        glUniform1i(locInvertGreen, invertNormalGreen ? 1 : 0);
+    }
+
     glUniform1f(glGetUniformLocation(prog, "uExposure"), exposure);
     glUniform1i(glGetUniformLocation(prog, "uToneMappingMode"), toneMappingMode);
     glUniform1f(glGetUniformLocation(prog, "uAmbientStrength"), ambientStrength);

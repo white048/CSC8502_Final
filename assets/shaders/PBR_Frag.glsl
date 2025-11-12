@@ -25,13 +25,13 @@ uniform float uAmbientStrength;
 uniform float uExposure;
 uniform int uToneMappingMode;  // 0=Reinhard, 1=ACES
 
-// Toggle switches
-uniform bool uUseNormalMap;
-uniform bool uUseGamma;
-uniform bool uLightingEnabled;
-uniform bool uManualGamma;     // Manual gamma correction (when FRAMEBUFFER_SRGB disabled)
-uniform bool uInvertGreen;     // Invert normal map G channel (DX ↔ OpenGL)
-uniform bool uUseIBL;          // Toggle IBL (F5)
+// Toggle switches (changed from bool to int to prevent driver optimization)
+uniform int uUseNormalMap;
+uniform int uUseGamma;
+uniform int uLightingEnabled;
+uniform int uManualGamma;     // Manual gamma correction (when FRAMEBUFFER_SRGB disabled)
+uniform int uInvertGreen;     // Invert normal map G channel (DX ↔ OpenGL) [F8]
+uniform int uUseIBL;          // Toggle IBL [F5]
 
 // IBL textures
 uniform samplerCube uIrradianceMap;
@@ -164,12 +164,12 @@ void main() {
 
     // Calculate normal
     vec3 N;
-    if (uUseNormalMap) {
+    if (uUseNormalMap == 1) {
         // Sample normal map (tangent space, OpenGL convention)
         vec3 normalTS = texture(uNormalTex, fragTexCoord).xyz * 2.0 - 1.0;
 
-        // Optionally invert G channel for DirectX convention
-        if (uInvertGreen) {
+        // [FIX] F8 green channel inversion
+        if (uInvertGreen == 1) {
             normalTS.g = -normalTS.g;
         }
 
@@ -191,41 +191,42 @@ void main() {
 
     // Calculate direct lighting (point light)
     vec3 Lo = vec3(0.0);
-    if (uLightingEnabled) {
+    if (uLightingEnabled == 1) {
         Lo = CalculatePBR(albedo, metalness, roughness, N, V, L, radiance);
     }
 
-    // Add IBL contribution (if enabled)
-    if (uUseIBL) {
-        // Calculate F0 for IBL (same as direct lighting)
-        vec3 F0 = mix(F0_DIELECTRIC, albedo, metalness);
+    // [FIX] Branchless IBL mixing using float conversion
+    // Always calculate IBL contribution (driver cannot optimize out the textures)
+    vec3 F0 = mix(F0_DIELECTRIC, albedo, metalness);
+    vec3 F = FresnelSchlick(max(dot(N, V), 0.0), F0);
+    vec3 kS = F;
+    vec3 kD = vec3(1.0) - kS;
+    kD *= 1.0 - metalness;
 
-        // Fresnel for IBL (Fresnel-Schlick)
-        vec3 F = FresnelSchlick(max(dot(N, V), 0.0), F0);
-        vec3 kS = F;
-        vec3 kD = vec3(1.0) - kS;
-        kD *= 1.0 - metalness;
+    // Diffuse IBL (irradiance)
+    vec3 irradiance = texture(uIrradianceMap, N).rgb;
+    vec3 diffuseIBL = irradiance * albedo;
 
-        // Diffuse IBL (irradiance)
-        vec3 irradiance = texture(uIrradianceMap, N).rgb;
-        vec3 diffuseIBL = irradiance * albedo;
+    // Specular IBL (prefiltered environment + BRDF LUT)
+    vec3 R = reflect(-V, N);
+    const float MAX_REFLECTION_LOD = 4.0;
+    float roughnessMip = roughness * MAX_REFLECTION_LOD;
+    vec3 prefilteredColor = textureLod(uPrefilterMap, R, roughnessMip).rgb;
+    vec2 brdf = texture(uBRDFLUT, vec2(max(dot(N, V), 0.0), roughness)).rg;
+    vec3 specularIBL = prefilteredColor * (F * brdf.x + brdf.y);
 
-        // Specular IBL (prefiltered environment + BRDF LUT)
-        vec3 R = reflect(-V, N);
-        const float MAX_REFLECTION_LOD = 4.0;
-        float roughnessMip = roughness * MAX_REFLECTION_LOD;
-        vec3 prefilteredColor = textureLod(uPrefilterMap, R, roughnessMip).rgb;
-        vec2 brdf = texture(uBRDFLUT, vec2(max(dot(N, V), 0.0), roughness)).rg;
-        vec3 specularIBL = prefilteredColor * (F * brdf.x + brdf.y);
+    // Combine diffuse and specular IBL
+    vec3 ambientIBL = (kD * diffuseIBL + specularIBL) * uAmbientStrength;
 
-        // Combine diffuse and specular IBL
-        vec3 ambientIBL = (kD * diffuseIBL + specularIBL) * uAmbientStrength;
-        Lo += ambientIBL;
-    } else if (uLightingEnabled) {
-        // Fallback: simple ambient when IBL is off
+    // [FIX] Branchless mix: use float(uUseIBL) as weight
+    float iblWeight = float(uUseIBL);
+    Lo += ambientIBL * iblWeight;
+
+    // Fallback ambient when IBL is off
+    if (uLightingEnabled == 1 && uUseIBL == 0) {
         vec3 ambient = uAmbientStrength * albedo;
         Lo += ambient;
-    } else {
+    } else if (uLightingEnabled == 0) {
         // No lighting at all, just show albedo
         Lo = albedo;
     }
@@ -241,7 +242,7 @@ void main() {
     }
 
     // Manual gamma correction (only if FRAMEBUFFER_SRGB is disabled)
-    if (uManualGamma) {
+    if (uManualGamma == 1) {
         color = linearToSRGB(color);
     }
 
