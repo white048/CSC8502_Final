@@ -9,8 +9,8 @@ License: MIT (see LICENSE file at the top of the source tree)
 
 #include <filesystem>
 
-#define STB_IMAGE_IMPLEMENTATION
-
+// STB_IMAGE_IMPLEMENTATION is defined in stb_image_aug.cpp to avoid LNK2005/LNK1169
+// Only include the header here to declare the API functions
 #include "./stb/stb_image.h"
 
 

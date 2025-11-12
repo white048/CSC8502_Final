@@ -52,6 +52,23 @@ int query_cubemap_capability( void );
 #define SOIL_TEXTURE_WRAP_R					0x8072
 #define SOIL_CLAMP_TO_EDGE					0x812F
 #define SOIL_NORMAL_MAP						0x8511
+
+/*	HDR float texture formats (OpenGL 3.0+)	*/
+#ifndef GL_RGB16F
+#define GL_RGB16F							0x881B
+#endif
+#ifndef GL_RGBA16F
+#define GL_RGBA16F							0x881A
+#endif
+#ifndef GL_RG16F
+#define GL_RG16F							0x822F
+#endif
+#ifndef GL_R16F
+#define GL_R16F								0x822D
+#endif
+#ifndef GL_RG
+#define GL_RG								0x8227
+#endif
 #define SOIL_REFLECTION_MAP					0x8512
 #define SOIL_TEXTURE_CUBE_MAP				0x8513
 #define SOIL_TEXTURE_BINDING_CUBE_MAP		0x8514
@@ -168,9 +185,11 @@ unsigned int
 	)
 {
 	/*	variables	*/
-	unsigned char* img;
+	float* hdr_data;
 	int width, height, channels;
 	unsigned int tex_id;
+	GLenum internal_format, format, type;
+
 	/*	no direct uploading of the image as a DDS file	*/
 	/* error check */
 	if( (fake_HDR_format != SOIL_HDR_RGBE) &&
@@ -180,32 +199,84 @@ unsigned int
 		result_string_pointer = "Invalid fake HDR format specified";
 		return 0;
 	}
-	/*	try to load the image (only the HDR type) */
-	img = stbi_hdr_load_rgbe( filename, &width, &height, &channels, 4 );
-	/*	channels holds the original number of channels, which may have been forced	*/
-	if( NULL == img )
+
+	/*	Load HDR image as float data using stbi_loadf (replaces obsolete stbi_hdr_load_rgbe)	*/
+	/*	Request 4 channels (RGBA) for consistency, or 0 to keep original	*/
+	hdr_data = stbi_loadf( filename, &width, &height, &channels, 0 );
+
+	/*	Check if load succeeded	*/
+	if( NULL == hdr_data )
 	{
 		/*	image loading failed	*/
 		result_string_pointer = stbi_failure_reason();
 		return 0;
 	}
-	/* the load worked, do I need to convert it? */
-	if( fake_HDR_format == SOIL_HDR_RGBdivA )
+
+	/*	NOTE: With float HDR data, we skip RGBE conversion (fake_HDR_format is ignored).
+		The data is already in linear float format, ready for GL_RGB16F/GL_RGBA16F.
+		If you need exposure/tone mapping, do it in shaders or post-process the float array here.	*/
+
+	/*	Determine OpenGL texture format based on channels	*/
+	if( channels == 4 )
 	{
-		RGBE_to_RGBdivA( img, width, height, rescale_to_max );
-	} else if( fake_HDR_format == SOIL_HDR_RGBdivA2 )
-	{
-		RGBE_to_RGBdivA2( img, width, height, rescale_to_max );
+		format = GL_RGBA;
+		internal_format = GL_RGBA16F;  /* Use 16-bit float for HDR */
 	}
-	/*	OK, make it a texture!	*/
-	tex_id = SOIL_internal_create_OGL_texture(
-			img, width, height, channels,
-			reuse_texture_ID, flags,
-			GL_TEXTURE_2D, GL_TEXTURE_2D,
-			GL_MAX_TEXTURE_SIZE );
-	/*	and nuke the image data	*/
-	SOIL_free_image_data( img );
-	/*	and return the handle, such as it is	*/
+	else if( channels == 3 )
+	{
+		format = GL_RGB;
+		internal_format = GL_RGB16F;   /* Use 16-bit float for HDR */
+	}
+	else if( channels == 2 )
+	{
+		format = GL_RG;
+		internal_format = GL_RG16F;
+	}
+	else
+	{
+		format = GL_RED;
+		internal_format = GL_R16F;
+	}
+	type = GL_FLOAT;
+
+	/*	Create OpenGL texture with float data	*/
+	/*	Generate or reuse texture ID	*/
+	if( reuse_texture_ID > 0 )
+	{
+		tex_id = reuse_texture_ID;
+	}
+	else
+	{
+		glGenTextures( 1, &tex_id );
+	}
+
+	/*	Bind and upload	*/
+	glBindTexture( GL_TEXTURE_2D, tex_id );
+	glTexImage2D( GL_TEXTURE_2D, 0, internal_format, width, height, 0, format, type, hdr_data );
+
+	/*	Set texture parameters based on flags	*/
+	if( flags & SOIL_FLAG_MIPMAPS )
+	{
+		/*	Note: glGenerateMipmap might not be available in older GL contexts.
+			For modern GL (3.0+), this works fine.	*/
+		glGenerateMipmap( GL_TEXTURE_2D );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR );
+	}
+	else
+	{
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
+	}
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
+	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+
+	/*	Unbind	*/
+	glBindTexture( GL_TEXTURE_2D, 0 );
+
+	/*	Free the float image data	*/
+	SOIL_free_image_data( (unsigned char*)hdr_data );  /* stbi_image_free works with float* too */
+
+	/*	Return the texture ID	*/
 	return tex_id;
 }
 

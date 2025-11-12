@@ -5,6 +5,9 @@
 #include "Camera.h"
 #include "Matrix4.h"
 
+// Forward declaration
+class UnitCube;
+
 // Helper macro for checking OpenGL errors
 #define CHECK_GL_ERROR(stage) NclglRenderer::CheckGLError(__FILE__, __LINE__, stage)
 
@@ -118,6 +121,7 @@ protected:
     float   shininess;
     Vector3 lightPosition;
     Vector3 lightColor;
+    float   lightIntensity;      // Light intensity multiplier
 
     // Texture system
     GLuint  proceduralTexture;
@@ -139,9 +143,56 @@ protected:
     bool    useGammaCorrection;  // Toggle gamma correction
     bool    renderSphere;        // Toggle between Cube and Sphere
 
+    // PBR Rendering Parameters
+    float   exposure;            // Exposure multiplier for tone mapping
+    int     toneMappingMode;     // 0=Reinhard, 1=ACES
+    float   ambientStrength;     // Ambient/IBL approximation strength
+    bool    useManualGamma;      // Manual gamma correction (when FRAMEBUFFER_SRGB disabled)
+    bool    invertNormalGreen;   // Invert normal map G channel (DX ↔ OpenGL)
+    bool    useSRGBFramebuffer;  // Enable GL_FRAMEBUFFER_SRGB
+
     // PBR Textures (Metal053B)
     GLuint  pbrAlbedoTex;        // sRGB Color map
     GLuint  pbrNormalTex;        // Tangent-space normal (OpenGL)
     GLuint  pbrMetalTex;         // Metalness [0,1]
     GLuint  pbrRoughTex;         // Roughness [0,1]
+
+    // IBL System
+    bool    useIBL;              // Toggle IBL (F5)
+    bool    showSkybox;          // Toggle skybox display (F6)
+    GLuint  envEquirectTex;      // HDR equirectangular 2D texture
+    GLuint  envCubeMap;          // Environment cubemap (128^2 RGB16F)
+    GLuint  irradianceCube;      // Irradiance cubemap (32^2 RGB16F)
+    GLuint  prefilterCube;       // Prefiltered cubemap (128^2 RGB16F + mips)
+    GLuint  brdfLUT;             // BRDF LUT (512^2 RG16F 2D)
+    GLuint  captureFBO;          // Capture FBO for cubemap rendering
+    GLuint  captureRBO;          // Capture RBO for depth
+    Matrix4 captureViews[6];     // Six face view matrices
+    Matrix4 captureProj;         // 90-degree projection
+    Shader* shEquirect2Cube;     // Equirect to cubemap shader
+    Shader* shIrradiance;        // Irradiance convolution shader
+    Shader* shPrefilter;         // Prefilter shader
+    Shader* shBRDF;              // BRDF integration shader
+    Shader* skyboxShader;        // Skybox rendering shader
+    Mesh*   cubeMesh;            // Unit cube for cubemap capture (deprecated)
+    UnitCube* unitCube;          // Unit cube for skybox and IBL capture
+
+    // glTF Model System
+    bool    renderHelmet;        // Toggle to render DamagedHelmet (key 5)
+    Mesh*   helmetMesh;          // DamagedHelmet mesh
+    GLuint  helmetAlbedoTex;     // Helmet albedo
+    GLuint  helmetNormalTex;     // Helmet normal
+    GLuint  helmetMetalRoughTex; // Helmet metallic-roughness
+    GLuint  helmetAOTex;         // Helmet ambient occlusion
+    GLuint  helmetEmissiveTex;   // Helmet emissive
+
+    // IBL Methods
+    void LoadHDRToTexture2D(const std::string& path);
+    void CreateCaptureFBO();
+    void CaptureToCubemap(Shader* shader, GLuint targetCubemap, int resolution, bool generateMips = false);
+    void IBL_Precompute();
+    void IBL_ValidateTextures();  // Debug validation for IBL textures
+    void RenderSkybox();
+    void LoadDamagedHelmet();
+    void RenderHelmet();
 };

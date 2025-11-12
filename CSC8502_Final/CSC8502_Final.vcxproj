@@ -110,7 +110,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(SolutionDir)src\Renderer_NGL;$(SolutionDir)external\CSC8502 GLTF\Third Party\glad;$(SolutionDir)external\Third Party;$(SolutionDir)external\nclgl\include\NCLGL;$(ProjectDir);$(SolutionDir)include;$(SolutionDir)external\nclgl;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\CSC8502 GLTF\Third Party\KHR;$(SolutionDir)src\Renderer_NGL;$(SolutionDir)external\CSC8502 GLTF\Third Party\glad;$(SolutionDir)external\Third Party;$(SolutionDir)external\nclgl\include\NCLGL;$(ProjectDir);$(SolutionDir)external\CSC8502 GLTF\Third Party\SOIL;$(SolutionDir)include;$(SolutionDir)external\nclgl;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -127,7 +127,7 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>$(SolutionDir)src\Renderer_NGL;$(SolutionDir)external\CSC8502 GLTF\Third Party\glad;$(SolutionDir)external\Third Party;$(SolutionDir)external\nclgl\include\NCLGL;$(ProjectDir);$(SolutionDir)include;$(SolutionDir)external\nclgl;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\CSC8502 GLTF\Third Party\KHR;$(SolutionDir)src\Renderer_NGL;$(SolutionDir)external\CSC8502 GLTF\Third Party\glad;$(SolutionDir)external\Third Party;$(SolutionDir)external\nclgl\include\NCLGL;$(ProjectDir);$(SolutionDir)external\CSC8502 GLTF\Third Party\SOIL;$(SolutionDir)include;$(SolutionDir)external\nclgl;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -156,6 +156,7 @@
     <ClCompile Include="..\src\Renderer_NGL\NclglRenderer.cpp" />
     <ClCompile Include="..\src\Renderer_NGL\NclglShader.cpp" />
     <ClCompile Include="..\src\Renderer_NGL\NclglTexture.cpp" />
+    <ClCompile Include="..\src\Renderer_NGL\UnitCube.cpp" />
     <ClCompile Include="..\src\Scene\Components\CameraComponent.cpp" />
     <ClCompile Include="..\src\Scene\Components\CameraTrackComponent.cpp" />
     <ClCompile Include="..\src\Scene\Components\LightComponent.cpp" />
@@ -192,6 +193,7 @@
     <ClInclude Include="..\src\Renderer_NGL\NclglRenderer.h" />
     <ClInclude Include="..\src\Renderer_NGL\NclglShader.h" />
     <ClInclude Include="..\src\Renderer_NGL\NclglTexture.h" />
+    <ClInclude Include="..\src\Renderer_NGL\UnitCube.h" />
     <ClInclude Include="..\src\Scene\Components\CameraComponent.h" />
     <ClInclude Include="..\src\Scene\Components\CameraTrackComponent.h" />
     <ClInclude Include="..\src\Scene\Components\LightComponent.h" />

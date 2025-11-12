@@ -24,6 +24,7 @@
     <ClCompile Include="ComputeShader.cpp" />
     <ClCompile Include="Extra\GLTFLoader.cpp" />
     <ClCompile Include="Extra\OGLTexture.cpp" />
+    <ClCompile Include="Extra\stb\stb_image_aug.cpp" />
     <ClCompile Include="GameTimer.cpp" />
     <ClCompile Include="Keyboard.cpp" />
     <ClCompile Include="Matrix2.cpp" />

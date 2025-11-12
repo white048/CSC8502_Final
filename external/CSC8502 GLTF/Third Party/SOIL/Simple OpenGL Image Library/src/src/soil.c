@@ -1875,18 +1875,28 @@ int query_NPOT_capability( void )
 	/*	check for the capability	*/
 	if( has_NPOT_capability == SOIL_CAPABILITY_UNKNOWN )
 	{
-		/*	we haven't yet checked for the capability, do so	*/
-		if(
-			(NULL == strstr( (char const*)glGetString( GL_EXTENSIONS ),
-				"GL_ARB_texture_non_power_of_two" ) )
-			)
-		{
-			/*	not there, flag the failure	*/
+		/*	[FIX] Use glGetStringi for Core Profile compatibility (GL 3.0+)	*/
+		GLint numExtensions = 0;
+		glGetIntegerv(GL_NUM_EXTENSIONS, &numExtensions);
+
+		if (glGetError() == GL_NO_ERROR && numExtensions > 0) {
+			/* Modern Core Profile path */
 			has_NPOT_capability = SOIL_CAPABILITY_NONE;
-		} else
-		{
-			/*	it's there!	*/
-			has_NPOT_capability = SOIL_CAPABILITY_PRESENT;
+			for (GLint i = 0; i < numExtensions; i++) {
+				const char* ext = (const char*)glGetStringi(GL_EXTENSIONS, i);
+				if (ext && strstr(ext, "GL_ARB_texture_non_power_of_two") != NULL) {
+					has_NPOT_capability = SOIL_CAPABILITY_PRESENT;
+					break;
+				}
+			}
+		} else {
+			/* Fallback to legacy method */
+			const char* extensions = (const char*)glGetString(GL_EXTENSIONS);
+			if (extensions != NULL && strstr(extensions, "GL_ARB_texture_non_power_of_two") != NULL) {
+				has_NPOT_capability = SOIL_CAPABILITY_PRESENT;
+			} else {
+				has_NPOT_capability = SOIL_CAPABILITY_NONE;
+			}
 		}
 	}
 	/*	let the user know if we can do non-power-of-two textures or not	*/
@@ -1898,24 +1908,33 @@ int query_tex_rectangle_capability( void )
 	/*	check for the capability	*/
 	if( has_tex_rectangle_capability == SOIL_CAPABILITY_UNKNOWN )
 	{
-		/*	we haven't yet checked for the capability, do so	*/
-		if(
-			(NULL == strstr( (char const*)glGetString( GL_EXTENSIONS ),
-				"GL_ARB_texture_rectangle" ) )
-		&&
-			(NULL == strstr( (char const*)glGetString( GL_EXTENSIONS ),
-				"GL_EXT_texture_rectangle" ) )
-		&&
-			(NULL == strstr( (char const*)glGetString( GL_EXTENSIONS ),
-				"GL_NV_texture_rectangle" ) )
-			)
-		{
-			/*	not there, flag the failure	*/
+		/*	[FIX] Use glGetStringi for Core Profile compatibility	*/
+		GLint numExtensions = 0;
+		glGetIntegerv(GL_NUM_EXTENSIONS, &numExtensions);
+
+		if (glGetError() == GL_NO_ERROR && numExtensions > 0) {
+			/* Modern Core Profile path */
 			has_tex_rectangle_capability = SOIL_CAPABILITY_NONE;
-		} else
-		{
-			/*	it's there!	*/
-			has_tex_rectangle_capability = SOIL_CAPABILITY_PRESENT;
+			for (GLint i = 0; i < numExtensions; i++) {
+				const char* ext = (const char*)glGetStringi(GL_EXTENSIONS, i);
+				if (ext && (strstr(ext, "GL_ARB_texture_rectangle") != NULL ||
+				            strstr(ext, "GL_EXT_texture_rectangle") != NULL ||
+				            strstr(ext, "GL_NV_texture_rectangle") != NULL)) {
+					has_tex_rectangle_capability = SOIL_CAPABILITY_PRESENT;
+					break;
+				}
+			}
+		} else {
+			/* Fallback to legacy method */
+			const char* extensions = (const char*)glGetString(GL_EXTENSIONS);
+			if (extensions != NULL &&
+			    (strstr(extensions, "GL_ARB_texture_rectangle") != NULL ||
+			     strstr(extensions, "GL_EXT_texture_rectangle") != NULL ||
+			     strstr(extensions, "GL_NV_texture_rectangle") != NULL)) {
+				has_tex_rectangle_capability = SOIL_CAPABILITY_PRESENT;
+			} else {
+				has_tex_rectangle_capability = SOIL_CAPABILITY_NONE;
+			}
 		}
 	}
 	/*	let the user know if we can do texture rectangles or not	*/
@@ -1927,21 +1946,31 @@ int query_cubemap_capability( void )
 	/*	check for the capability	*/
 	if( has_cubemap_capability == SOIL_CAPABILITY_UNKNOWN )
 	{
-		/*	we haven't yet checked for the capability, do so	*/
-		if(
-			(NULL == strstr( (char const*)glGetString( GL_EXTENSIONS ),
-				"GL_ARB_texture_cube_map" ) )
-		&&
-			(NULL == strstr( (char const*)glGetString( GL_EXTENSIONS ),
-				"GL_EXT_texture_cube_map" ) )
-			)
-		{
-			/*	not there, flag the failure	*/
+		/*	[FIX] Use glGetStringi for Core Profile compatibility	*/
+		GLint numExtensions = 0;
+		glGetIntegerv(GL_NUM_EXTENSIONS, &numExtensions);
+
+		if (glGetError() == GL_NO_ERROR && numExtensions > 0) {
+			/* Modern Core Profile path */
 			has_cubemap_capability = SOIL_CAPABILITY_NONE;
-		} else
-		{
-			/*	it's there!	*/
-			has_cubemap_capability = SOIL_CAPABILITY_PRESENT;
+			for (GLint i = 0; i < numExtensions; i++) {
+				const char* ext = (const char*)glGetStringi(GL_EXTENSIONS, i);
+				if (ext && (strstr(ext, "GL_ARB_texture_cube_map") != NULL ||
+				            strstr(ext, "GL_EXT_texture_cube_map") != NULL)) {
+					has_cubemap_capability = SOIL_CAPABILITY_PRESENT;
+					break;
+				}
+			}
+		} else {
+			/* Fallback to legacy method */
+			const char* extensions = (const char*)glGetString(GL_EXTENSIONS);
+			if (extensions != NULL &&
+			    (strstr(extensions, "GL_ARB_texture_cube_map") != NULL ||
+			     strstr(extensions, "GL_EXT_texture_cube_map") != NULL)) {
+				has_cubemap_capability = SOIL_CAPABILITY_PRESENT;
+			} else {
+				has_cubemap_capability = SOIL_CAPABILITY_NONE;
+			}
 		}
 	}
 	/*	let the user know if we can do cubemaps or not	*/
@@ -1954,9 +1983,36 @@ int query_DXT_capability( void )
 	if( has_DXT_capability == SOIL_CAPABILITY_UNKNOWN )
 	{
 		/*	we haven't yet checked for the capability, do so	*/
-		if( NULL == strstr(
-				(char const*)glGetString( GL_EXTENSIONS ),
-				"GL_EXT_texture_compression_s3tc" ) )
+		/*	Modern OpenGL Core Profile (3.0+) requires glGetStringi, fallback to legacy glGetString	*/
+		int extension_found = 0;
+		GLint numExtensions = 0;
+		glGetIntegerv(GL_NUM_EXTENSIONS, &numExtensions);
+
+		if (glGetError() == GL_NO_ERROR && numExtensions > 0)
+		{
+			/*	Modern Core Profile path: use glGetStringi	*/
+			int i;
+			for (i = 0; i < numExtensions; i++)
+			{
+				const char* ext = (const char*)glGetStringi(GL_EXTENSIONS, i);
+				if (ext && strstr(ext, "GL_EXT_texture_compression_s3tc") != NULL)
+				{
+					extension_found = 1;
+					break;
+				}
+			}
+		}
+		else
+		{
+			/*	Fallback to legacy compatibility profile method	*/
+			const char* extensions = (const char*)glGetString(GL_EXTENSIONS);
+			if (extensions != NULL && strstr(extensions, "GL_EXT_texture_compression_s3tc") != NULL)
+			{
+				extension_found = 1;
+			}
+		}
+
+		if (!extension_found)
 		{
 			/*	not there, flag the failure	*/
 			has_DXT_capability = SOIL_CAPABILITY_NONE;

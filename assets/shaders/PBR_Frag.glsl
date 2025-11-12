@@ -18,11 +18,25 @@ uniform sampler2D uRoughTex;
 uniform vec3 uCamPos;
 uniform vec3 uLightPos;
 uniform vec3 uLightColor;
+uniform float uLightIntensity;
+uniform float uAmbientStrength;
+
+// Rendering parameters
+uniform float uExposure;
+uniform int uToneMappingMode;  // 0=Reinhard, 1=ACES
 
 // Toggle switches
 uniform bool uUseNormalMap;
 uniform bool uUseGamma;
 uniform bool uLightingEnabled;
+uniform bool uManualGamma;     // Manual gamma correction (when FRAMEBUFFER_SRGB disabled)
+uniform bool uInvertGreen;     // Invert normal map G channel (DX ↔ OpenGL)
+uniform bool uUseIBL;          // Toggle IBL (F5)
+
+// IBL textures
+uniform samplerCube uIrradianceMap;
+uniform samplerCube uPrefilterMap;
+uniform sampler2D uBRDFLUT;
 
 // PBR constants
 const float PI = 3.14159265359;
@@ -40,6 +54,21 @@ vec3 sRGBToLinear(vec3 srgb) {
 // Linear to sRGB conversion
 vec3 linearToSRGB(vec3 linear) {
     return pow(linear, vec3(1.0 / 2.2));
+}
+
+// Tone mapping: Reinhard
+vec3 tonemapReinhard(vec3 color) {
+    return color / (color + vec3(1.0));
+}
+
+// Tone mapping: ACES (Narkowicz 2015 approximation)
+vec3 tonemapACES(vec3 color) {
+    float a = 2.51;
+    float b = 0.03;
+    float c = 2.43;
+    float d = 0.59;
+    float e = 0.14;
+    return clamp((color * (a * color + b)) / (color * (c * color + d) + e), 0.0, 1.0);
 }
 
 // ============================================================================
@@ -131,13 +160,19 @@ void main() {
 
     float metalness = texture(uMetalTex, fragTexCoord).r;
     float roughness = texture(uRoughTex, fragTexCoord).r;
-    roughness = max(roughness, 0.04); // Clamp to avoid division by zero
+    roughness = clamp(roughness, 0.05, 0.95); // Clamp to avoid extremes
 
     // Calculate normal
     vec3 N;
     if (uUseNormalMap) {
         // Sample normal map (tangent space, OpenGL convention)
         vec3 normalTS = texture(uNormalTex, fragTexCoord).xyz * 2.0 - 1.0;
+
+        // Optionally invert G channel for DirectX convention
+        if (uInvertGreen) {
+            normalTS.g = -normalTS.g;
+        }
+
         // Transform to world space using TBN matrix
         N = normalize(fragTBN * normalTS);
     } else {
@@ -148,28 +183,65 @@ void main() {
     vec3 V = normalize(uCamPos - fragPos);
     vec3 L = normalize(uLightPos - fragPos);
 
-    // Light radiance (simple point light with distance attenuation)
+    // Light radiance (point light with intensity multiplier and gentle attenuation)
     float distance = length(uLightPos - fragPos);
-    float attenuation = 1.0 / (distance * distance);
-    vec3 radiance = uLightColor * attenuation * 10.0; // Scale factor for visibility
+    float k2 = 0.02;  // Quadratic attenuation
+    float attenuation = 1.0 / (1.0 + k2 * distance * distance);
+    vec3 radiance = uLightColor * uLightIntensity * attenuation;
 
-    // Calculate PBR lighting
+    // Calculate direct lighting (point light)
     vec3 Lo = vec3(0.0);
     if (uLightingEnabled) {
         Lo = CalculatePBR(albedo, metalness, roughness, N, V, L, radiance);
     }
 
-    // Ambient lighting (simple approximation without IBL)
-    vec3 ambient = vec3(0.03) * albedo;
-    if (uLightingEnabled) {
+    // Add IBL contribution (if enabled)
+    if (uUseIBL) {
+        // Calculate F0 for IBL (same as direct lighting)
+        vec3 F0 = mix(F0_DIELECTRIC, albedo, metalness);
+
+        // Fresnel for IBL (Fresnel-Schlick)
+        vec3 F = FresnelSchlick(max(dot(N, V), 0.0), F0);
+        vec3 kS = F;
+        vec3 kD = vec3(1.0) - kS;
+        kD *= 1.0 - metalness;
+
+        // Diffuse IBL (irradiance)
+        vec3 irradiance = texture(uIrradianceMap, N).rgb;
+        vec3 diffuseIBL = irradiance * albedo;
+
+        // Specular IBL (prefiltered environment + BRDF LUT)
+        vec3 R = reflect(-V, N);
+        const float MAX_REFLECTION_LOD = 4.0;
+        float roughnessMip = roughness * MAX_REFLECTION_LOD;
+        vec3 prefilteredColor = textureLod(uPrefilterMap, R, roughnessMip).rgb;
+        vec2 brdf = texture(uBRDFLUT, vec2(max(dot(N, V), 0.0), roughness)).rg;
+        vec3 specularIBL = prefilteredColor * (F * brdf.x + brdf.y);
+
+        // Combine diffuse and specular IBL
+        vec3 ambientIBL = (kD * diffuseIBL + specularIBL) * uAmbientStrength;
+        Lo += ambientIBL;
+    } else if (uLightingEnabled) {
+        // Fallback: simple ambient when IBL is off
+        vec3 ambient = uAmbientStrength * albedo;
         Lo += ambient;
     } else {
-        Lo = albedo; // No lighting, just show albedo
+        // No lighting at all, just show albedo
+        Lo = albedo;
     }
 
-    // Gamma correction
-    vec3 color = Lo;
-    if (uUseGamma) {
+    // Apply exposure
+    vec3 color = Lo * uExposure;
+
+    // Apply tone mapping
+    if (uToneMappingMode == 0) {
+        color = tonemapReinhard(color);
+    } else {
+        color = tonemapACES(color);
+    }
+
+    // Manual gamma correction (only if FRAMEBUFFER_SRGB is disabled)
+    if (uManualGamma) {
         color = linearToSRGB(color);
     }
 
