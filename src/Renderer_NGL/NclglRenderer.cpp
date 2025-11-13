@@ -80,8 +80,8 @@ NclglRenderer::NclglRenderer(Window& parent)
     , cameraYaw(0.0f)
     , cameraPitch(0.0f)
     , cameraPosition(0, 0, 10)
-    , cameraSpeed(10.0f)
-    , mouseSensitivity(0.1f)
+    , cameraSpeed(5.0f)          // Reduced from 10.0f for smoother movement
+    , mouseSensitivity(0.07f)    // Reduced from 0.1f for smoother look
     , axesVAO(0)
     , axesVBO(0)
     , axesShader(nullptr)
@@ -163,7 +163,7 @@ NclglRenderer::NclglRenderer(Window& parent)
     , islandScale(0.20f)           // ✅ 减小到 1/4，让小岛占水球直径约 1/8
     , islandBaseLift(0.20f)        // ✅ 进一步降低基础抬升（从0.30→0.20）
     , islandSubmergeDepth(0.08f)   // ✅ 让岛底轻微插入球体表面
-    , islandContactTweak(0.0f)     // ✅ Will be set to -0.05 * R after initialization
+    , islandContactTweak(-0.20f)   // ✅ 增大下压量，从 -0.075 改为 -0.20（彻底消除缝隙）
     , islandBobAmp(0.06f)          // ✅ 6% 半径振幅，非常轻微的起伏
     , islandBobHz(0.08f)           // ✅ 约 12.5 秒一周期，缓慢悠扬
     , islandTiltDeg(1.2f)          // ✅ 轻微倾斜（会在DrawIsland分解为X/Z）
@@ -2151,19 +2151,20 @@ void NclglRenderer::HandleCameraMovement(float msec) {
         if (cameraPitch < -89.0f) cameraPitch = -89.0f;
     }
 
-    // Arrow keys as alternative rotation
+    // Arrow keys as alternative rotation (smoother speed)
+    const float keyRotateSpeed = 60.0f;  // Degrees per second
     if (kb->KeyDown(KEYBOARD_LEFT)) {
-        cameraYaw += 50.0f * deltaTime;
+        cameraYaw += keyRotateSpeed * deltaTime;
     }
     if (kb->KeyDown(KEYBOARD_RIGHT)) {
-        cameraYaw -= 50.0f * deltaTime;
+        cameraYaw -= keyRotateSpeed * deltaTime;
     }
     if (kb->KeyDown(KEYBOARD_UP)) {
-        cameraPitch += 50.0f * deltaTime;
+        cameraPitch += keyRotateSpeed * deltaTime;
         if (cameraPitch > 89.0f) cameraPitch = 89.0f;
     }
     if (kb->KeyDown(KEYBOARD_DOWN)) {
-        cameraPitch -= 50.0f * deltaTime;
+        cameraPitch -= keyRotateSpeed * deltaTime;
         if (cameraPitch < -89.0f) cameraPitch = -89.0f;
     }
 
@@ -3412,11 +3413,6 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
     const float R = 1.5f;  // Water sphere radius
     const float pi = 3.14159265359f;
 
-    // ✅ Initialize contact tweak on first run
-    if (firstRun && islandContactTweak == 0.0f) {
-        islandContactTweak = -0.05f * R;  // Additional downward offset to eliminate gap
-    }
-
     // ✅ 垂直起伏：现在是 6% 半径，非常轻微
     const float bobOffset = islandBobAmp * R * sinf(2.0f * pi * islandBobHz * t);
 
@@ -3429,9 +3425,13 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
 
     if (firstRun || diagTimer >= 2.0f) {
         std::cout << "=== [ISLAND][CONTACT] Island-Water Contact ===" << std::endl;
-        std::cout << "[ISLAND][CONTACT] R=" << R << " (water surface top)"
-                  << " | y=" << y << " (island center)"
-                  << "\n[ISLAND][CONTACT] baseLift=" << islandBaseLift << " (*R=" << (islandBaseLift * R) << ")"
+
+        float diff = y - R;  // Difference between island center and water surface
+
+        std::cout << "[ISLAND][CONTACT] surfaceTop=" << R
+                  << " | islandCenterY=" << y
+                  << " | diff(center - surface)=" << diff << std::endl;
+        std::cout << "[ISLAND][CONTACT] baseLift=" << islandBaseLift << " (*R=" << (islandBaseLift * R) << ")"
                   << " | submerge=" << islandSubmergeDepth << " (*R=" << submergeOffset << ")"
                   << " | contactTweak=" << islandContactTweak
                   << " | bob=" << bobOffset
@@ -3443,6 +3443,8 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
         } else {
             std::cout << "[ISLAND][CONTACT] ⚠ Island is " << (-penetration) << " units above water (gap visible)" << std::endl;
         }
+
+        diagTimer = 0.0f;  // Reset timer
     }
 
     // ✅ 倾斜角度：分解为 X 和 Z 方向，使用不同的振幅
@@ -3619,28 +3621,26 @@ float NclglRenderer::RandomFloat(float min, float max) {
 }
 
 void NclglRenderer::RespawnSnowParticle(SnowParticle& p) {
-    // Get water sphere radius
-    const float R = 1.5f;
+    // Spawn near camera for visibility (debug: make very obvious)
+    float rangeXZ = 8.0f;    // XZ range around camera
 
-    // Spawn in a volume around the camera/water sphere
-    float range = 12.0f;    // XZ range
-    float height = 8.0f;    // Initial height above water sphere
+    Vector3 camPos = camera ? camera->GetPosition() : Vector3(0, 2.0f, 5.0f);
 
     p.pos = Vector3(
-        RandomFloat(-range, range),
-        R + height + RandomFloat(0.0f, 3.0f),
-        RandomFloat(-range, range)
+        camPos.x + RandomFloat(-rangeXZ, rangeXZ),
+        camPos.y + 3.0f + RandomFloat(0.0f, 2.0f),  // 3-5 units above camera
+        camPos.z + RandomFloat(-rangeXZ, rangeXZ)
     );
 
-    // Downward velocity with slight horizontal wind
+    // Slower downward velocity with slight horizontal wind
     p.vel = Vector3(
-        RandomFloat(-0.3f, 0.3f),        // Light horizontal wind (X)
-        -RandomFloat(0.8f, 1.4f),        // Downward speed
-        RandomFloat(-0.3f, 0.3f)         // Light horizontal wind (Z)
+        RandomFloat(-0.15f, 0.15f),      // Slower horizontal wind (X)
+        -RandomFloat(0.4f, 0.7f),        // Slower downward speed
+        RandomFloat(-0.15f, 0.15f)       // Slower horizontal wind (Z)
     );
 
-    // Lifetime: 6-12 seconds
-    p.life = RandomFloat(6.0f, 12.0f);
+    // Longer lifetime: 10-20 seconds
+    p.life = RandomFloat(10.0f, 20.0f);
 }
 
 void NclglRenderer::InitSnowSystem() {
@@ -3769,6 +3769,12 @@ void NclglRenderer::InitSnowSystem() {
 void NclglRenderer::UpdateSnow(float dt) {
     if (!snowInited) return;
 
+    static bool firstCall = true;
+    if (firstCall) {
+        std::cout << "[SNOW] UpdateSnow called, count=" << snowParticles.size() << std::endl;
+        firstCall = false;
+    }
+
     for (auto& p : snowParticles) {
         // Update lifetime
         p.life -= dt;
@@ -3789,6 +3795,22 @@ void NclglRenderer::RenderSnow() {
         return;
     }
 
+    static bool firstCall = true;
+    if (firstCall) {
+        std::cout << "[SNOW] RenderSnow called, particles=" << snowParticles.size()
+                  << ", tex=" << snowflakeTex << std::endl;
+        if (camera) {
+            Vector3 camPos = camera->GetPosition();
+            std::cout << "[SNOW] Camera position: (" << camPos.x << ", "
+                      << camPos.y << ", " << camPos.z << ")" << std::endl;
+        }
+        if (!snowParticles.empty()) {
+            std::cout << "[SNOW] First particle pos: (" << snowParticles[0].pos.x << ", "
+                      << snowParticles[0].pos.y << ", " << snowParticles[0].pos.z << ")" << std::endl;
+        }
+        firstCall = false;
+    }
+
     // Enable blending for transparent snowflakes
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -3806,7 +3828,7 @@ void NclglRenderer::RenderSnow() {
 
     if (locView >= 0) glUniformMatrix4fv(locView, 1, GL_FALSE, (float*)&viewMatrix);
     if (locProj >= 0) glUniformMatrix4fv(locProj, 1, GL_FALSE, (float*)&projMatrix);
-    if (locSize >= 0) glUniform1f(locSize, 0.3f);  // Snowflake size
+    if (locSize >= 0) glUniform1f(locSize, 0.8f);  // Larger snowflake size for visibility
 
     // Bind texture
     glActiveTexture(GL_TEXTURE0);

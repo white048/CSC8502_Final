@@ -13,6 +13,6 @@ void main() {
         discard;
     }
 
-    // Output the snowflake color
-    fragColor = texColor;
+    // DEBUG: Use bright white with texture alpha for visibility testing
+    fragColor = vec4(1.0, 1.0, 1.0, texColor.a);
 }
