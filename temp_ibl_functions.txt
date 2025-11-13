@@ -1,0 +1,223 @@
+void NclglRenderer::IBL_Precompute() {
+    auto start = std::chrono::high_resolution_clock::now();
+    std::cout << "=========================================\n";
+    std::cout << "[IBL] Starting IBL precomputation...\n";
+    std::cout << "=========================================\n";
+
+    // Load HDR environment map
+    LoadHDRToTexture2D("assets/textures/hdr/venice_dawn_1_2k.hdr");
+    if (!envEquirectTex) {
+        std::cout << "[IBL] Skipping IBL precompute (no HDR)\n";
+        return;
+    }
+
+    // Setup capture views (six faces)
+    captureProj = Matrix4::Perspective(1.0f, 10000.0f, 1.0f, 90.0f);
+    captureViews[0] = Matrix4::BuildViewMatrix(Vector3(0,0,0), Vector3( 1, 0, 0), Vector3(0,-1, 0)); // +X
+    captureViews[1] = Matrix4::BuildViewMatrix(Vector3(0,0,0), Vector3(-1, 0, 0), Vector3(0,-1, 0)); // -X
+    captureViews[2] = Matrix4::BuildViewMatrix(Vector3(0,0,0), Vector3( 0, 1, 0), Vector3(0, 0, 1)); // +Y
+    captureViews[3] = Matrix4::BuildViewMatrix(Vector3(0,0,0), Vector3( 0,-1, 0), Vector3(0, 0,-1)); // -Y
+    captureViews[4] = Matrix4::BuildViewMatrix(Vector3(0,0,0), Vector3( 0, 0, 1), Vector3(0,-1, 0)); // +Z
+    captureViews[5] = Matrix4::BuildViewMatrix(Vector3(0,0,0), Vector3( 0, 0,-1), Vector3(0,-1, 0)); // -Z
+
+    CreateCaptureFBO();
+
+    // Step 1: Convert equirect to cubemap (128^2 RGB16F)
+    std::cout << "[IBL] Step 1: Converting equirect to cubemap...\n";
+    glGenTextures(1, &envCubeMap);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, envCubeMap);
+    for (int i = 0; i < 6; ++i) {
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 128, 128, 0, GL_RGB, GL_FLOAT, nullptr);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    shEquirect2Cube = new Shader("Equirect2Cube_Vert.glsl", "Equirect2Cube_Frag.glsl");
+    if (shEquirect2Cube->LoadSuccess()) {
+        BindShader(shEquirect2Cube);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, envEquirectTex);
+        glUniform1i(glGetUniformLocation(shEquirect2Cube->GetProgram(), "uEquirectMap"), 0);
+        CaptureToCubemap(shEquirect2Cube, envCubeMap, 128, true);
+        std::cout << "[IBL]   envCube: 128^2 RGB16F + mipmaps\n";
+    } else {
+        std::cout << "[ERROR] Failed to load Equirect2Cube shader\n";
+        return;
+    }
+    CHECK_GL_ERROR("IBL_Step1_Equirect2Cube");
+
+    // Step 2: Generate irradiance map (32^2 RGB16F)
+    std::cout << "[IBL] Step 2: Generating irradiance cubemap...\n";
+    glGenTextures(1, &irradianceCube);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceCube);
+    for (int i = 0; i < 6; ++i) {
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 32, 32, 0, GL_RGB, GL_FLOAT, nullptr);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    shIrradiance = new Shader("IrradianceConvolution_Vert.glsl", "IrradianceConvolution_Frag.glsl");
+    if (shIrradiance->LoadSuccess()) {
+        BindShader(shIrradiance);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, envCubeMap);
+        glUniform1i(glGetUniformLocation(shIrradiance->GetProgram(), "uEnvMap"), 0);
+        CaptureToCubemap(shIrradiance, irradianceCube, 32, false);
+        std::cout << "[IBL]   irradiance: 32^2 RGB16F\n";
+    } else {
+        std::cout << "[ERROR] Failed to load Irradiance shader\n";
+    }
+    CHECK_GL_ERROR("IBL_Step2_Irradiance");
+
+    // Step 3: Generate prefiltered environment map (128^2 RGB16F + 5 mip levels)
+    std::cout << "[IBL] Step 3: Generating prefiltered cubemap...\n";
+    glGenTextures(1, &prefilterCube);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterCube);
+    for (int i = 0; i < 6; ++i) {
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 128, 128, 0, GL_RGB, GL_FLOAT, nullptr);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+
+    shPrefilter = new Shader("PrefilterEnv_Vert.glsl", "PrefilterEnv_Frag.glsl");
+    if (shPrefilter->LoadSuccess()) {
+        BindShader(shPrefilter);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, envCubeMap);
+        glUniform1i(glGetUniformLocation(shPrefilter->GetProgram(), "uEnvMap"), 0);
+
+        const int maxMipLevels = 5;
+        for (int mip = 0; mip < maxMipLevels; ++mip) {
+            int mipWidth = 128 >> mip;
+            int mipHeight = 128 >> mip;
+            float roughness = (float)mip / (float)(maxMipLevels - 1);
+
+            glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, mipWidth, mipHeight);
+
+            glViewport(0, 0, mipWidth, mipHeight);
+            glUniform1f(glGetUniformLocation(shPrefilter->GetProgram(), "uRoughness"), roughness);
+
+            glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+            for (int i = 0; i < 6; ++i) {
+                glUniformMatrix4fv(glGetUniformLocation(shPrefilter->GetProgram(), "projection"), 1, false, (float*)&captureProj);
+                glUniformMatrix4fv(glGetUniformLocation(shPrefilter->GetProgram(), "view"), 1, false, (float*)&captureViews[i]);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, prefilterCube, mip);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                cubeMesh->Draw();
+            }
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        std::cout << "[IBL]   prefilter: 128^2 RGB16F, mips=5\n";
+    } else {
+        std::cout << "[ERROR] Failed to load Prefilter shader\n";
+    }
+    CHECK_GL_ERROR("IBL_Step3_Prefilter");
+
+    // Step 4: Generate BRDF LUT (512^2 RG16F)
+    std::cout << "[IBL] Step 4: Generating BRDF LUT...\n";
+    glGenTextures(1, &brdfLUT);
+    glBindTexture(GL_TEXTURE_2D, brdfLUT);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, 512, 512, 0, GL_RG, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    shBRDF = new Shader("BRDF_Integrate_Vert.glsl", "BRDF_Integrate_Frag.glsl");
+    if (shBRDF->LoadSuccess()) {
+        glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+        glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 512, 512);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, brdfLUT, 0);
+
+        glViewport(0, 0, 512, 512);
+        BindShader(shBRDF);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        // Render full-screen quad
+        if (screenQuad) {
+            screenQuad->Draw();
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        std::cout << "[IBL]   brdfLUT: 512^2 RG16F\n";
+    } else {
+        std::cout << "[ERROR] Failed to load BRDF shader\n";
+    }
+    CHECK_GL_ERROR("IBL_Step4_BRDF");
+
+    // Restore viewport
+    Vector2 screenSize = window.GetScreenSize();
+    glViewport(0, 0, (GLsizei)screenSize.x, (GLsizei)screenSize.y);
+
+    auto end = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+
+    std::cout << "=========================================\n";
+    std::cout << "[IBL] Precompute done in " << duration << " ms\n";
+    std::cout << "[IBL] envCube: 128^2, irradiance: 32^2, prefilter: 128^2 mips=5, brdfLUT: 512^2\n";
+    std::cout << "=========================================\n";
+}
+
+void NclglRenderer::RenderSkybox() {
+    if (!showSkybox || !skyboxShader || !envCubeMap || !cubeMesh) return;
+
+    // Save state
+    GLboolean depthMask;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+    GLenum depthFunc;
+    glGetIntegerv(GL_DEPTH_FUNC, (GLint*)&depthFunc);
+
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_LEQUAL);
+
+    BindShader(skyboxShader);
+    GLuint prog = skyboxShader->GetProgram();
+
+    // Remove translation from view matrix
+    Matrix4 skyView = viewMatrix;
+    skyView.values[12] = 0;
+    skyView.values[13] = 0;
+    skyView.values[14] = 0;
+
+    glUniformMatrix4fv(glGetUniformLocation(prog, "projection"), 1, false, (float*)&projMatrix);
+    glUniformMatrix4fv(glGetUniformLocation(prog, "view"), 1, false, (float*)&skyView);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, envCubeMap);
+    glUniform1i(glGetUniformLocation(prog, "uSkybox"), 0);
+    glUniform1f(glGetUniformLocation(prog, "uExposure"), exposure);
+    glUniform1i(glGetUniformLocation(prog, "uToneMappingMode"), toneMappingMode);
+
+    cubeMesh->Draw();
+
+    // Restore state
+    glDepthMask(depthMask);
+    glDepthFunc(depthFunc);
+
+    CHECK_GL_ERROR("RenderSkybox");
+}
+
+void NclglRenderer::LoadDamagedHelmet() {
+    std::cout << "[MODEL] Loading DamagedHelmet...\n";
+    // TODO: Implement glTF loading using existing NCLGL loader
+    // For now, placeholder
+    std::cout << "[MODEL] DamagedHelmet loading not yet implemented\n";
+}
+
+void NclglRenderer::RenderHelmet() {
+    if (!helmetMesh) return;
+    // TODO: Implement helmet rendering with PBR + IBL
+    std::cout << "[MODEL] Helmet rendering not yet implemented\n";
+}

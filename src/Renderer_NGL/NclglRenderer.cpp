@@ -77,11 +77,13 @@ NclglRenderer::NclglRenderer(Window& parent)
     , fpsAccumulator(0.0f)
     , fpsFrameCount(0)
     , lastFPS(0.0f)
-    , cameraYaw(0.0f)
-    , cameraPitch(0.0f)
-    , cameraPosition(0, 0, 10)
-    , cameraSpeed(5.0f)          // Reduced from 10.0f for smoother movement
-    , mouseSensitivity(0.07f)    // Reduced from 0.1f for smoother look
+    , camPos(0, 0, 10)          // Start 10 units back from origin
+    , camYaw(0.0f)              // Facing forward
+    , camPitch(0.0f)            // Level view
+    , moveSpeed(6.0f)           // Base speed
+    , moveSpeedFast(12.0f)      // Shift speed
+    , moveSpeedSlow(2.0f)       // Ctrl speed
+    , mouseSensitivity(0.12f)   // Mouse sensitivity
     , axesVAO(0)
     , axesVBO(0)
     , axesShader(nullptr)
@@ -146,6 +148,7 @@ NclglRenderer::NclglRenderer(Window& parent)
     , prevKeyStateF6(false)
     , prevKeyStateF7(false)
     , prevKeyStateF8(false)
+    , prevKeyStateF9(false)
     , prevKeyState4(false)
     , prevKeyState5(false)
     , keyDebounceTimer(0.0f)
@@ -164,8 +167,8 @@ NclglRenderer::NclglRenderer(Window& parent)
     , islandBaseLift(0.20f)        // ✅ 进一步降低基础抬升（从0.30→0.20）
     , islandSubmergeDepth(0.08f)   // ✅ 让岛底轻微插入球体表面
     , islandContactTweak(-0.20f)   // ✅ 增大下压量，从 -0.075 改为 -0.20（彻底消除缝隙）
-    , islandBobAmp(0.06f)          // ✅ 6% 半径振幅，非常轻微的起伏
-    , islandBobHz(0.08f)           // ✅ 约 12.5 秒一周期，缓慢悠扬
+    , islandBobAmp(0.02f)          // ✅ 降低振幅：2% 半径，极其轻微的起伏
+    , islandBobHz(0.04f)           // ✅ 降低频率：约 25 秒一周期，非常缓慢
     , islandTiltDeg(1.2f)          // ✅ 轻微倾斜（会在DrawIsland分解为X/Z）
     , islandTiltHz(0.08f)          // ✅ 与bob同步
     , islandYawDegPerSec(0.5f)     // ✅ 非常慢的自转
@@ -176,7 +179,11 @@ NclglRenderer::NclglRenderer(Window& parent)
     , snowflakeTex(0)
     , snowShader(nullptr)
     , snowQuadMesh(nullptr)
-    , snowInited(false) {
+    , snowDebugVAO(0)
+    , snowInited(false)
+    , debugSnowOnlyMode(false)     // DEBUG: Off by default, toggle with F9
+    , debugFreezeIslandBob(false)  // DEBUG: Will enable later for camera testing
+{
     std::cout << "[STATE] Default geometry mode = WaterSphere\n";
     std::cout << "[STATE] Default season mode = Spring\n";
 }
@@ -186,6 +193,12 @@ NclglRenderer::~NclglRenderer(void) {
     DestroyCoordinateAxes();
     ShutdownWaterSystem();
     ShutdownIslandSystem();
+
+    // Delete snow VAO
+    if (snowDebugVAO) {
+        glDeleteVertexArrays(1, &snowDebugVAO);
+        snowDebugVAO = 0;
+    }
 
     // Delete meshes
     delete mesh;
@@ -938,9 +951,32 @@ void NclglRenderer::UpdateScene(float msec) {
     // Update FPS display
     UpdateFPSDisplay(msec);
 
-    // Update camera (now controlled by HandleCameraMovement)
-    camera->UpdateCamera(msec);
-    viewMatrix = camera->BuildViewMatrix();
+    // Convert to seconds for physics/animation
+    float deltaTime = msec * 0.001f;
+
+    // ========== DEBUG: Snow-Only Mode (no early return, just freeze camera) ==========
+    if (debugSnowOnlyMode) {
+        // Freeze camera at fixed position for snow debugging
+        camera->SetPosition(Vector3(0, 0, 10));
+        camera->SetYaw(0.0f);
+        camera->SetPitch(0.0f);
+        viewMatrix = camera->BuildViewMatrix();
+
+        // Update snow only
+        UpdateSnow(deltaTime);
+
+        static bool loggedOnce = false;
+        if (!loggedOnce) {
+            std::cout << "[DEBUG-SNOW] Snow-only mode: camera frozen, snow updating\n";
+            loggedOnce = true;
+        }
+        // Don't return - let scene update continue for other systems
+    } else {
+        // Stage E: Disable Camera::UpdateCamera; Unity-style camera is handled entirely by HandleCameraMovement.
+        // camera->UpdateCamera(msec);
+        viewMatrix = camera->BuildViewMatrix();
+    }
+    // ========== END DEBUG ==========
 
     // Rotate model animation
     rotation += msec * 0.01f;
@@ -956,7 +992,6 @@ void NclglRenderer::UpdateScene(float msec) {
     }
 
     // Update water system
-    float deltaTime = msec * 0.001f;  // Convert to seconds
     if (waterRenderer) {
         waterRenderer->Update(deltaTime);
     }
@@ -964,8 +999,8 @@ void NclglRenderer::UpdateScene(float msec) {
         buoyancy->Update(deltaTime, waterRenderer ? waterRenderer->GetSettings().time : 0.0f);
     }
 
-    // Update snow particles in Winter mode (WaterSphere only)
-    if (geomMode == GeometryMode::WaterSphere && season == SeasonMode::Winter) {
+    // Update snow particles - in debug mode already updated above, in normal mode update here
+    if (!debugSnowOnlyMode && geomMode == GeometryMode::WaterSphere && season == SeasonMode::Winter) {
         UpdateSnow(deltaTime);
     }
 }
@@ -1275,6 +1310,24 @@ void NclglRenderer::RenderScene() {
     // Stage 2: RENDER 3D SCENE (NEVER render minimal triangle here)
     const bool fullPipelineReady = !useMinimalPipeline && shader && mesh;
 
+    // ========== DEBUG: Snow-Only Mode (render snow without other geometry) ==========
+    if (debugSnowOnlyMode) {
+        // In debug mode: only render snow (no skybox, water, or island)
+        InitSnowSystem();
+        RenderSnow();
+
+        static bool loggedOnce = false;
+        if (!loggedOnce) {
+            std::cout << "[DEBUG-SNOW] Rendering ONLY snow (no skybox, water, or island)\n";
+            loggedOnce = true;
+        }
+
+        // Skip to end (no early return, but don't render normal scene)
+        SwapBuffers();
+        return;
+    }
+    // ========== END DEBUG (normal rendering continues below) ==========
+
     if (fullPipelineReady) {
         // Render skybox first (fills background with depth = LEQUAL)
         std::cout << "[RENDER_STAGE] Skybox\n";
@@ -1348,6 +1401,9 @@ void NclglRenderer::RenderScene() {
         // For now, just copy the FBO texture (blit or simple shader)
         // This prevents the minimal triangle from appearing
     }
+
+    // ========== STAGE E: Removed forceSnowStageD - snow only renders in Winter+WaterSphere ==========
+    // RenderSnow is now only called from WaterSphere branch when season == Winter
 
     // Stage 4: END FRAME
     SwapBuffers();
@@ -1832,6 +1888,16 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
         }
         prevKeyStateF8 = currentF8;
 
+        // F9: Toggle Snow Debug Mode (edge-triggered) - DISABLED FOR STAGE D
+        bool currentF9 = kb->KeyDown(KEYBOARD_F9);
+        if (currentF9 && !prevKeyStateF9) {
+            debugSnowOnlyMode = !debugSnowOnlyMode;
+            debugSnowOnlyMode = false;  // STAGE D: Force always false
+            std::cout << "[KEY] F9 pressed but debugSnowOnlyMode forced to FALSE for Stage D\n";
+            keyDebounceTimer = KEY_DEBOUNCE_TIME;
+        }
+        prevKeyStateF9 = currentF9;
+
         // 4: Cycle Geometry Mode (edge-triggered)
         bool current4 = kb->KeyDown(KEYBOARD_4);
         if (current4 && !prevKeyState4) {
@@ -2106,84 +2172,118 @@ void NclglRenderer::HandleCameraMovement(float msec) {
     Mouse* mouse = Window::GetMouse();
     if (!kb) return;
 
-    float deltaTime = msec / 1000.0f;  // Convert to seconds
-    float moveSpeed = cameraSpeed * deltaTime;
+    // Convert to seconds
+    float dt = msec * 0.001f;
+    if (dt <= 0.0f || dt > 0.1f) return;  // Sanity check: reject invalid or huge dt
 
-    // Get camera forward and right vectors
-    Matrix4 cameraRotation = Matrix4::Rotation(cameraYaw, Vector3(0, 1, 0)) *
-                             Matrix4::Rotation(cameraPitch, Vector3(1, 0, 0));
-
-    Vector3 forward(cameraRotation.values[2], cameraRotation.values[6], cameraRotation.values[10]);
-    Vector3 right(cameraRotation.values[0], cameraRotation.values[4], cameraRotation.values[8]);
-    forward.Normalise();
-    right.Normalise();
-
-    // WASD movement
-    if (kb->KeyDown(KEYBOARD_W)) {
-        cameraPosition = cameraPosition - (forward * moveSpeed);
-    }
-    if (kb->KeyDown(KEYBOARD_S)) {
-        cameraPosition = cameraPosition + (forward * moveSpeed);
-    }
-    if (kb->KeyDown(KEYBOARD_A)) {
-        cameraPosition = cameraPosition - (right * moveSpeed);
-    }
-    if (kb->KeyDown(KEYBOARD_D)) {
-        cameraPosition = cameraPosition + (right * moveSpeed);
-    }
-
-    // Up/Down movement
-    if (kb->KeyDown(KEYBOARD_SPACE)) {
-        cameraPosition.y += moveSpeed;
-    }
-    if (kb->KeyDown(KEYBOARD_CONTROL)) {
-        cameraPosition.y -= moveSpeed;
-    }
-
-    // Mouse look (if mouse available)
+    // ========== Mouse Rotation (Unity-style) ==========
     if (mouse) {
         Vector2 mouseDelta = mouse->GetRelativePosition();
-        cameraYaw -= mouseDelta.x * mouseSensitivity;
-        cameraPitch -= mouseDelta.y * mouseSensitivity;
+        camYaw   -= mouseDelta.x * mouseSensitivity;
+        camPitch -= mouseDelta.y * mouseSensitivity;
 
-        // Clamp pitch to avoid gimbal lock
-        if (cameraPitch > 89.0f) cameraPitch = 89.0f;
-        if (cameraPitch < -89.0f) cameraPitch = -89.0f;
+        // Clamp pitch to [-89, 89] degrees
+        if (camPitch > 89.0f) camPitch = 89.0f;
+        if (camPitch < -89.0f) camPitch = -89.0f;
     }
 
-    // Arrow keys as alternative rotation (smoother speed)
+    // ========== Calculate Direction Vectors (World Space) ==========
+    const float PI = 3.14159265359f;
+    float yawRad   = camYaw * PI / 180.0f;
+    float pitchRad = camPitch * PI / 180.0f;
+
+    // Forward vector (OpenGL: -Z is forward, but we adjust for yaw/pitch)
+    Vector3 forward(
+        cosf(pitchRad) * sinf(yawRad),   // X
+        sinf(pitchRad),                   // Y
+        cosf(pitchRad) * cosf(yawRad)    // Z
+    );
+    forward.Normalise();
+
+    // Right vector (perpendicular to forward on XZ plane)
+    Vector3 right(
+        sinf(yawRad - PI / 2.0f),  // X
+        0.0f,                       // Y (stay on horizontal plane)
+        cosf(yawRad - PI / 2.0f)   // Z
+    );
+    right.Normalise();
+
+    // World up vector
+    Vector3 up(0, 1, 0);
+
+    // ========== Keyboard Movement (Unity-style) ==========
+    // Determine speed based on modifiers
+    float speed = moveSpeed;
+    if (kb->KeyDown(KEYBOARD_SHIFT)) {
+        speed = moveSpeedFast;
+    }
+    else if (kb->KeyDown(KEYBOARD_CONTROL)) {
+        speed = moveSpeedSlow;
+    }
+
+    // Accumulate movement direction
+    Vector3 moveDir(0, 0, 0);
+
+    if (kb->KeyDown(KEYBOARD_W)) moveDir = moveDir + forward;
+    if (kb->KeyDown(KEYBOARD_S)) moveDir = moveDir - forward;
+    if (kb->KeyDown(KEYBOARD_D)) moveDir = moveDir + right;
+    if (kb->KeyDown(KEYBOARD_A)) moveDir = moveDir - right;
+    if (kb->KeyDown(KEYBOARD_SPACE)) moveDir = moveDir + up;
+    if (kb->KeyDown(KEYBOARD_C)) moveDir = moveDir - up;  // C for down
+
+    // If there's any movement, normalize and apply
+    if (moveDir.Length() > 0.0f) {
+        moveDir.Normalise();
+        camPos = camPos + (moveDir * speed * dt);
+    }
+
+    // ========== Arrow Keys for Rotation (Optional) ==========
     const float keyRotateSpeed = 60.0f;  // Degrees per second
     if (kb->KeyDown(KEYBOARD_LEFT)) {
-        cameraYaw += keyRotateSpeed * deltaTime;
+        camYaw += keyRotateSpeed * dt;
     }
     if (kb->KeyDown(KEYBOARD_RIGHT)) {
-        cameraYaw -= keyRotateSpeed * deltaTime;
+        camYaw -= keyRotateSpeed * dt;
     }
     if (kb->KeyDown(KEYBOARD_UP)) {
-        cameraPitch += keyRotateSpeed * deltaTime;
-        if (cameraPitch > 89.0f) cameraPitch = 89.0f;
+        camPitch += keyRotateSpeed * dt;
+        if (camPitch > 89.0f) camPitch = 89.0f;
     }
     if (kb->KeyDown(KEYBOARD_DOWN)) {
-        cameraPitch -= keyRotateSpeed * deltaTime;
-        if (cameraPitch < -89.0f) cameraPitch = -89.0f;
+        camPitch -= keyRotateSpeed * dt;
+        if (camPitch < -89.0f) camPitch = -89.0f;
     }
 
-    // Update camera position and orientation
-    camera->SetPosition(cameraPosition);
-    camera->SetYaw(cameraYaw);
-    camera->SetPitch(cameraPitch);
+    // ========== Update Camera (Single Source of Truth) ==========
+    camera->SetPosition(camPos);
+    camera->SetYaw(camYaw);
+    camera->SetPitch(camPitch);
+
+    // ========== Stage E: Debug Logging (every 120 frames) ==========
+    static int camFrame = 0;
+    camFrame++;
+    if (camFrame % 120 == 0) {  // Every 120 frames (~2 seconds at 60fps)
+        Vector3 p = camera->GetPosition();
+        std::cout << "[CAM-E] frame=" << camFrame
+                  << " pos=(" << p.x << "," << p.y << "," << p.z << ")"
+                  << " yaw=" << camera->GetYaw()
+                  << " pitch=" << camera->GetPitch()
+                  << std::endl;
+    }
 }
 
 void NclglRenderer::ResetCamera() {
-    cameraPosition = Vector3(0, 0, 10);
-    cameraYaw = 0.0f;
-    cameraPitch = 0.0f;
+    camPos = Vector3(0, 0, 10);
+    camYaw = 0.0f;
+    camPitch = 0.0f;
 
     if (camera) {
-        camera->SetPosition(cameraPosition);
-        camera->SetYaw(cameraYaw);
-        camera->SetPitch(cameraPitch);
+        camera->SetPosition(camPos);
+        camera->SetYaw(camYaw);
+        camera->SetPitch(camPitch);
     }
+
+    std::cout << "[INFO] Camera reset to default position\n";
 }
 
 // ============================================================================
@@ -3055,30 +3155,65 @@ void NclglRenderer::InitWaterSystem() {
 }
 
 void NclglRenderer::RenderWater() {
-    if (!waterRenderer || !showWater) {
+    if (!showWater) {
         return;
     }
 
-    // Update water renderer
-    waterRenderer->SetWireframe(waterWireframe);
-    waterRenderer->SetDebugFlat(waterDebugFlat);
+    // Stage E: Temporarily disable advanced WaterRenderer, use simple debug shader + water sphere mesh
+    // This helps isolate camera issues from shader complexity (especially "gray sphere" problem)
 
-    // Render water with IBL maps
-    waterRenderer->Render(viewMatrix, projMatrix, camera->GetPosition(),
-                         irradianceCube, prefilterCube);
-
-    // ✅ Normal visualization: re-render water sphere with normal debug shader
-    if (showNormals && normalDebugShader && sphereMesh) {
-        glUseProgram(normalDebugShader->GetProgram());
-        glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "viewMatrix"), 1, false, viewMatrix.values);
-        glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "projMatrix"), 1, false, projMatrix.values);
-
-        // Water sphere transform (same as WaterRenderer)
-        Matrix4 waterModel = Matrix4::Scale(Vector3(1.5f, 1.5f, 1.5f));  // Water sphere radius
-        glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "modelMatrix"), 1, false, waterModel.values);
-
-        sphereMesh->Draw();
+    // Use simple basic shader for testing
+    if (!shader || !sphereMesh) {
+        static bool logged = false;
+        if (!logged) {
+            std::cout << "[WATER-E] Missing shader or sphereMesh for simple water rendering\n";
+            logged = true;
+        }
+        return;
     }
+
+    // Fixed water sphere transform (no time-based animation)
+    const float waterSphereRadius = 1.5f;
+    Matrix4 waterModel =
+        Matrix4::Translation(Vector3(0.0f, 0.0f, 0.0f)) *
+        Matrix4::Scale(Vector3(waterSphereRadius, waterSphereRadius, waterSphereRadius));
+
+    // Simple colored rendering
+    glUseProgram(shader->GetProgram());
+
+    // Set matrices
+    GLint locProj = glGetUniformLocation(shader->GetProgram(), "projMatrix");
+    GLint locView = glGetUniformLocation(shader->GetProgram(), "viewMatrix");
+    GLint locModel = glGetUniformLocation(shader->GetProgram(), "modelMatrix");
+
+    if (locProj >= 0) glUniformMatrix4fv(locProj, 1, GL_FALSE, (float*)&projMatrix);
+    if (locView >= 0) glUniformMatrix4fv(locView, 1, GL_FALSE, (float*)&viewMatrix);
+    if (locModel >= 0) glUniformMatrix4fv(locModel, 1, GL_FALSE, (float*)&waterModel);
+
+    // Bind simple texture (procedural or island colormap)
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, proceduralTexture);  // Use procedural texture for simple blue color
+    GLint locTex = glGetUniformLocation(shader->GetProgram(), "diffuseTex");
+    if (locTex >= 0) glUniform1i(locTex, 0);
+
+    // Draw water sphere
+    sphereMesh->Draw();
+
+    glUseProgram(0);
+
+    static bool loggedOnce = false;
+    if (!loggedOnce) {
+        std::cout << "[WATER-E] Using simple colored sphere (bypassing WaterRenderer)\n";
+        loggedOnce = true;
+    }
+
+    // DISABLED: Advanced WaterRenderer with IBL/Fresnel/etc
+    // if (waterRenderer) {
+    //     waterRenderer->SetWireframe(waterWireframe);
+    //     waterRenderer->SetDebugFlat(waterDebugFlat);
+    //     waterRenderer->Render(viewMatrix, projMatrix, camera->GetPosition(),
+    //                          irradianceCube, prefilterCube);
+    // }
 }
 
 void NclglRenderer::ShutdownWaterSystem() {
@@ -3413,8 +3548,17 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
     const float R = 1.5f;  // Water sphere radius
     const float pi = 3.14159265359f;
 
-    // ✅ 垂直起伏：现在是 6% 半径，非常轻微
-    const float bobOffset = islandBobAmp * R * sinf(2.0f * pi * islandBobHz * t);
+    // STAGE D.2: Freeze bobbing animation to isolate camera movement issues
+    const float bobOffset = 0.0f;
+
+    // ✅ 多层正弦叠加，实现更自然的垂直起伏（避免单一频率的机械感）
+    // 主波：非常缓慢的大幅度起伏（25秒周期）
+    //const float bob1 = islandBobAmp * R * sinf(2.0f * pi * islandBobHz * t);
+    // 次波：更慢的小幅度叠加（37秒周期，相位偏移1.3）
+    //const float bob2 = (islandBobAmp * 0.5f) * R * sinf(2.0f * pi * (islandBobHz * 0.68f) * t + 1.3f);
+    // 微波：极缓慢的细节变化（50秒周期，相位偏移2.7）
+    //const float bob3 = (islandBobAmp * 0.3f) * R * sinf(2.0f * pi * (islandBobHz * 0.5f) * t + 2.7f);
+    //const float bobOffset = bob1 + bob2 + bob3;
 
     // ✅ 沉入水面的偏移（负值，向下压）
     const float submergeOffset = -islandSubmergeDepth * R;
@@ -3447,15 +3591,26 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
         diagTimer = 0.0f;  // Reset timer
     }
 
-    // ✅ 倾斜角度：分解为 X 和 Z 方向，使用不同的振幅
-    const float tiltDegX = 1.2f;  // X轴倾斜幅度（前后晃）
-    const float tiltDegZ = 0.8f;  // Z轴倾斜幅度（左右晃）
-    float tiltX = (tiltDegX * pi / 180.0f) * sinf(2.0f * pi * islandTiltHz * t);
-    float tiltZ = (tiltDegZ * pi / 180.0f) * cosf(2.0f * pi * islandTiltHz * t + 1.3f);
+    // STAGE D.2: Freeze tilt and yaw animations
+    float tiltX = 0.0f;
+    float tiltZ = 0.0f;
+    float yaw = 0.0f;
+
+    // ✅ 倾斜角度：使用多层叠加，让倾斜更自然
+    //const float tiltDegX = 0.8f;  // X轴倾斜幅度（前后晃）- 降低
+    //const float tiltDegZ = 0.6f;  // Z轴倾斜幅度（左右晃）- 降低
+    // X轴倾斜：双层叠加
+    //float tiltX1 = (tiltDegX * pi / 180.0f) * sinf(2.0f * pi * islandTiltHz * t);
+    //float tiltX2 = (tiltDegX * 0.4f * pi / 180.0f) * sinf(2.0f * pi * (islandTiltHz * 0.73f) * t + 0.9f);
+    //float tiltX = tiltX1 + tiltX2;
+    // Z轴倾斜：双层叠加
+    //float tiltZ1 = (tiltDegZ * pi / 180.0f) * cosf(2.0f * pi * islandTiltHz * t + 1.3f);
+    //float tiltZ2 = (tiltDegZ * 0.4f * pi / 180.0f) * cosf(2.0f * pi * (islandTiltHz * 0.61f) * t + 2.1f);
+    //float tiltZ = tiltZ1 + tiltZ2;
 
     // ✅ 慢速自转
-    islandYawAccumulator += islandYawDegPerSec * dt;
-    float yaw = islandYawAccumulator * pi / 180.0f;
+    //islandYawAccumulator += islandYawDegPerSec * dt;
+    //float yaw = islandYawAccumulator * pi / 180.0f;
 
     // ✅ 正确的矩阵顺序：T * R * S
     // 1. Scale: 先缩放（围绕原点）
@@ -3621,25 +3776,26 @@ float NclglRenderer::RandomFloat(float min, float max) {
 }
 
 void NclglRenderer::RespawnSnowParticle(SnowParticle& p) {
-    // Spawn near camera for visibility (debug: make very obvious)
-    float rangeXZ = 8.0f;    // XZ range around camera
+    // Spawn in a wide area around camera for natural snow effect
+    float rangeXZ = 12.0f;    // XZ range around camera (increased for more coverage)
+    float spawnHeightAboveCam = 5.0f;  // Height above camera to spawn
 
     Vector3 camPos = camera ? camera->GetPosition() : Vector3(0, 2.0f, 5.0f);
 
     p.pos = Vector3(
         camPos.x + RandomFloat(-rangeXZ, rangeXZ),
-        camPos.y + 3.0f + RandomFloat(0.0f, 2.0f),  // 3-5 units above camera
+        camPos.y + spawnHeightAboveCam + RandomFloat(0.0f, 3.0f),  // 5-8 units above camera
         camPos.z + RandomFloat(-rangeXZ, rangeXZ)
     );
 
-    // Slower downward velocity with slight horizontal wind
+    // Gentle downward velocity with slight horizontal wind
     p.vel = Vector3(
-        RandomFloat(-0.15f, 0.15f),      // Slower horizontal wind (X)
-        -RandomFloat(0.4f, 0.7f),        // Slower downward speed
-        RandomFloat(-0.15f, 0.15f)       // Slower horizontal wind (Z)
+        RandomFloat(-0.2f, 0.2f),        // Gentle horizontal wind (X)
+        -RandomFloat(0.5f, 0.8f),        // Moderate downward speed
+        RandomFloat(-0.2f, 0.2f)         // Gentle horizontal wind (Z)
     );
 
-    // Longer lifetime: 10-20 seconds
+    // Longer lifetime: 12-20 seconds
     p.life = RandomFloat(10.0f, 20.0f);
 }
 
@@ -3762,6 +3918,15 @@ void NclglRenderer::InitSnowSystem() {
         RespawnSnowParticle(p);
     }
 
+    // Create VAO for fullscreen triangle (Stage D.2)
+    if (snowDebugVAO == 0) {
+        glGenVertexArrays(1, &snowDebugVAO);
+        glBindVertexArray(snowDebugVAO);
+        // No VBO needed - vertices generated from gl_VertexID
+        glBindVertexArray(0);
+        std::cout << "[SNOW-D2] Created snowDebugVAO = " << snowDebugVAO << std::endl;
+    }
+
     snowInited = true;
     std::cout << "[SNOW] Initialization complete: " << kSnowCount << " particles\n";
 }
@@ -3791,60 +3956,122 @@ void NclglRenderer::UpdateSnow(float dt) {
 }
 
 void NclglRenderer::RenderSnow() {
+    // Early validation
     if (!snowInited || snowParticles.empty() || !snowShader || !snowflakeTex || !snowQuadMesh) {
+        static bool loggedError = false;
+        if (!loggedError) {
+            std::cout << "[SNOW][WARN] RenderSnow early return: inited=" << snowInited
+                      << " particles=" << snowParticles.size()
+                      << " shader=" << (snowShader != nullptr)
+                      << " tex=" << snowflakeTex
+                      << " mesh=" << (snowQuadMesh != nullptr) << std::endl;
+            loggedError = true;
+        }
         return;
     }
 
-    static bool firstCall = true;
-    if (firstCall) {
-        std::cout << "[SNOW] RenderSnow called, particles=" << snowParticles.size()
-                  << ", tex=" << snowflakeTex << std::endl;
-        if (camera) {
-            Vector3 camPos = camera->GetPosition();
-            std::cout << "[SNOW] Camera position: (" << camPos.x << ", "
-                      << camPos.y << ", " << camPos.z << ")" << std::endl;
+    // ========== DEBUG MODE: Test with single magenta point ==========
+    if (debugSnowOnlyMode) {
+        static bool loggedDebug = false;
+        if (!loggedDebug) {
+            std::cout << "[SNOW-DEBUG] === DEBUG MODE: BIG MAGENTA POINT ===\n";
+            std::cout << "[SNOW-DEBUG] Shader: " << (snowShader ? "EXISTS" : "NULL") << "\n";
+            std::cout << "[SNOW-DEBUG] Texture: " << snowflakeTex << "\n";
+            std::cout << "[SNOW-DEBUG] Mesh: " << (snowQuadMesh ? "EXISTS" : "NULL") << "\n";
+            loggedDebug = true;
         }
-        if (!snowParticles.empty()) {
-            std::cout << "[SNOW] First particle pos: (" << snowParticles[0].pos.x << ", "
-                      << snowParticles[0].pos.y << ", " << snowParticles[0].pos.z << ")" << std::endl;
-        }
-        firstCall = false;
-    }
 
-    // Enable blending for transparent snowflakes
+        // Extreme rendering state for debugging
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glEnable(GL_PROGRAM_POINT_SIZE);
+
+        glUseProgram(snowShader->GetProgram());
+
+        // Calculate debug point position
+        Vector3 camPos = camera ? camera->GetPosition() : Vector3(0, 0, 10);
+        Vector3 debugPos = camPos + Vector3(0, 0, -5.0f);  // 5 units in front
+
+        // Set uniforms
+        GLint locView = glGetUniformLocation(snowShader->GetProgram(), "viewMatrix");
+        GLint locProj = glGetUniformLocation(snowShader->GetProgram(), "projMatrix");
+        GLint locSize = glGetUniformLocation(snowShader->GetProgram(), "snowSize");
+        GLint locPos  = glGetUniformLocation(snowShader->GetProgram(), "particlePos");
+
+        if (locView >= 0) glUniformMatrix4fv(locView, 1, GL_FALSE, (float*)&viewMatrix);
+        if (locProj >= 0) glUniformMatrix4fv(locProj, 1, GL_FALSE, (float*)&projMatrix);
+        if (locSize >= 0) glUniform1f(locSize, 3.0f);  // HUGE
+        if (locPos >= 0) glUniform3f(locPos, debugPos.x, debugPos.y, debugPos.z);
+
+        snowQuadMesh->Draw();
+
+        static int debugFrames = 0;
+        debugFrames++;
+        if (debugFrames % 60 == 0) {
+            std::cout << "[SNOW-DEBUG] Drew " << debugFrames << " frames (magenta test)\n";
+        }
+
+        glUseProgram(0);
+        return;
+    }
+    // ========== END DEBUG MODE ==========
+
+    // ========== STAGE E: Normal particle-based snow rendering ==========
+    // Only render in Winter + WaterSphere mode (checked by caller)
+
+    // Setup GL state for blended particles
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);  // Don't write to depth buffer
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);  // Don't write to depth buffer (particles are transparent)
+    glDisable(GL_CULL_FACE);
 
-    // Bind shader
+    // Bind shader and set common uniforms
     glUseProgram(snowShader->GetProgram());
 
-    // Set matrices
     GLint locView = glGetUniformLocation(snowShader->GetProgram(), "viewMatrix");
     GLint locProj = glGetUniformLocation(snowShader->GetProgram(), "projMatrix");
-    GLint locSize = glGetUniformLocation(snowShader->GetProgram(), "snowSize");
-    GLint locPos  = glGetUniformLocation(snowShader->GetProgram(), "particlePos");
-    GLint locTex  = glGetUniformLocation(snowShader->GetProgram(), "snowTex");
+    GLint locParticlePos = glGetUniformLocation(snowShader->GetProgram(), "particlePos");
+    GLint locSnowSize = glGetUniformLocation(snowShader->GetProgram(), "snowSize");
 
     if (locView >= 0) glUniformMatrix4fv(locView, 1, GL_FALSE, (float*)&viewMatrix);
     if (locProj >= 0) glUniformMatrix4fv(locProj, 1, GL_FALSE, (float*)&projMatrix);
-    if (locSize >= 0) glUniform1f(locSize, 0.8f);  // Larger snowflake size for visibility
 
-    // Bind texture
+    // Bind snowflake texture
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, snowflakeTex);
+    GLint locTex = glGetUniformLocation(snowShader->GetProgram(), "snowTex");
     if (locTex >= 0) glUniform1i(locTex, 0);
 
-    // Render each particle
+    // Render each live particle
+    const float snowSize = 0.15f;  // Size of each snowflake
+    int drawnCount = 0;
+
     for (const auto& p : snowParticles) {
-        if (locPos >= 0) {
-            glUniform3f(locPos, p.pos.x, p.pos.y, p.pos.z);
+        if (p.life <= 0.0f) continue;  // Skip dead particles
+
+        // Set particle-specific uniforms
+        if (locParticlePos >= 0) {
+            glUniform3f(locParticlePos, p.pos.x, p.pos.y, p.pos.z);
         }
+        if (locSnowSize >= 0) {
+            glUniform1f(locSnowSize, snowSize);
+        }
+
+        // Draw the billboard quad
         snowQuadMesh->Draw();
+        drawnCount++;
     }
 
-    // Restore state
+    // Restore GL state
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glUseProgram(0);
+
+    static bool loggedOnce = false;
+    if (!loggedOnce) {
+        std::cout << "[SNOW-E] Particle rendering enabled: " << drawnCount << " particles drawn\n";
+        loggedOnce = true;
+    }
 }

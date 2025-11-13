@@ -1,5 +1,7 @@
 #version 330 core
 
+// STAGE E: Billboard particle vertex shader (restored from Stage D)
+
 // Vertex attributes for quad (local offset)
 layout(location = 0) in vec3 position;    // Local quad position (-0.5 to 0.5)
 layout(location = 1) in vec2 texCoord;    // Texture coordinates (0 to 1)

@@ -1,0 +1,1 @@
+[GL_ERROR] INVALID_VALUE (0x501) at E:\CppStudy\CSC8502_Final\src\Renderer_NGL\NclglRenderer.cpp:2081 in Init coordinate axes

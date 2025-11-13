@@ -1,0 +1,408 @@
+// ============================================================================
+// COMPLETE REPLACEMENT FOR ISLAND SYSTEM
+// Insert this before InitIslandAssets() in NclglRenderer.cpp (around line 3061)
+// ============================================================================
+
+// Simple OBJ loader for Kenney island models
+Mesh* NclglRenderer::LoadIslandOBJ(const std::string& path) {
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        std::cout << "[ISLAND][ERR] Failed to open OBJ: " << path << std::endl;
+        return nullptr;
+    }
+
+    std::vector<Vector3> positions;
+    std::vector<Vector2> texCoords;
+    std::vector<Vector3> normals;
+    std::vector<unsigned int> indices;
+
+    std::vector<Vector3> tempPos;
+    std::vector<Vector2> tempUV;
+    std::vector<Vector3> tempNorm;
+
+    std::string line;
+    while (std::getline(file, line)) {
+        std::istringstream iss(line);
+        std::string prefix;
+        iss >> prefix;
+
+        if (prefix == "v") {
+            float x, y, z;
+            iss >> x >> y >> z;
+            tempPos.push_back(Vector3(x, y, z));
+        }
+        else if (prefix == "vt") {
+            float u, v;
+            iss >> u >> v;
+            tempUV.push_back(Vector2(u, v));
+        }
+        else if (prefix == "vn") {
+            float nx, ny, nz;
+            iss >> nx >> ny >> nz;
+            tempNorm.push_back(Vector3(nx, ny, nz));
+        }
+        else if (prefix == "f") {
+            unsigned int vertIdx[3], uvIdx[3], normIdx[3];
+            for (int i = 0; i < 3; i++) {
+                std::string vertex;
+                iss >> vertex;
+                std::replace(vertex.begin(), vertex.end(), '/', ' ');
+                std::istringstream viss(vertex);
+                viss >> vertIdx[i];
+                if (viss >> uvIdx[i]) {
+                    viss >> normIdx[i];
+                } else {
+                    uvIdx[i] = normIdx[i] = vertIdx[i];
+                }
+            }
+
+            for (int i = 0; i < 3; i++) {
+                positions.push_back(tempPos[vertIdx[i] - 1]);
+                if (!tempUV.empty() && uvIdx[i] <= tempUV.size()) {
+                    texCoords.push_back(tempUV[uvIdx[i] - 1]);
+                } else {
+                    texCoords.push_back(Vector2(0.5f, 0.5f));
+                }
+                if (!tempNorm.empty() && normIdx[i] <= tempNorm.size()) {
+                    normals.push_back(tempNorm[normIdx[i] - 1]);
+                } else {
+                    normals.push_back(Vector3(0, 1, 0));
+                }
+                indices.push_back((unsigned int)positions.size() - 1);
+            }
+        }
+    }
+    file.close();
+
+    if (positions.empty()) {
+        std::cout << "[ISLAND][ERR] No geometry in OBJ: " << path << std::endl;
+        return nullptr;
+    }
+
+    std::vector<Vector4> colours(positions.size(), Vector4(1, 1, 1, 1));
+    std::vector<Vector4> tangents(positions.size(), Vector4(1, 0, 0, 1));
+    std::vector<Vector4> skinWeights;
+    std::vector<Vector4i> skinIndices;
+    std::vector<Mesh::SubMesh> submeshes;
+    submeshes.push_back({0, (int)indices.size(), 0});
+
+    std::cout << "[ISLAND][OK] loaded OBJ: " << path
+              << " vtx=" << positions.size()
+              << " idx=" << indices.size() << std::endl;
+
+    return Mesh::MeshFromVectors(positions, colours, texCoords, normals, tangents,
+                                  skinWeights, skinIndices, indices, submeshes);
+}
+
+// ============================================================================
+// REPLACE InitIslandAssets() (lines 3062-3173) with this:
+// ============================================================================
+
+void NclglRenderer::InitIslandAssets() {
+    if (islandAssetsLoaded) {
+        return;  // Already loaded
+    }
+
+    std::cout << "=== [ISLAND] Initializing Island Assets ===" << std::endl;
+
+    // Load colormap texture
+    std::cout << "[ISLAND][TEX] Loading colormap: assets/textures/island/colormap.png" << std::endl;
+    const std::string colormapPath = "assets/textures/island/colormap.png";
+    int width, height, channels;
+    stbi_set_flip_vertically_on_load(true);
+    unsigned char* data = stbi_load(colormapPath.c_str(), &width, &height, &channels, 4);
+
+    if (data) {
+        glGenTextures(1, &islandColormapTex);
+        glBindTexture(GL_TEXTURE_2D, islandColormapTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        stbi_image_free(data);
+        std::cout << "[ISLAND][TEX][OK] Loaded colormap: " << width << "x" << height << std::endl;
+    } else {
+        std::cerr << "[ISLAND][TEX][ERR] Failed to load colormap: " << stbi_failure_reason() << std::endl;
+    }
+    std::cout << "[ISLAND][TEX] colormap tex ID = " << islandColormapTex << std::endl;
+
+    if (islandColormapTex == 0) {
+        std::cout << "[ISLAND][ERR] colormap texture ID is 0!" << std::endl;
+    }
+
+    // Load Spring OBJ models
+    std::cout << "[ISLAND] Loading spring OBJ models..." << std::endl;
+    Mesh* springBlockLarge = LoadIslandOBJ("assets/models/island/spring/block-grass-large.obj");
+    Mesh* springBlockLow = LoadIslandOBJ("assets/models/island/spring/block-grass-low.obj");
+    Mesh* springOverhangEdge = LoadIslandOBJ("assets/models/island/spring/block-grass-overhang-edge.obj");
+    Mesh* springOverhangCorner = LoadIslandOBJ("assets/models/island/spring/block-grass-overhang-corner.obj");
+    Mesh* springTree = LoadIslandOBJ("assets/models/island/spring/tree.obj");
+    Mesh* springTreePine = LoadIslandOBJ("assets/models/island/spring/tree-pine.obj");
+    Mesh* springFlowers = LoadIslandOBJ("assets/models/island/spring/flowers.obj");
+    Mesh* springRocks = LoadIslandOBJ("assets/models/island/spring/rocks.obj");
+    Mesh* springLadder = LoadIslandOBJ("assets/models/island/spring/ladder.obj");
+    Mesh* springCrate = LoadIslandOBJ("assets/models/island/spring/crate.obj");
+    Mesh* springFlag = LoadIslandOBJ("assets/models/island/spring/flag.obj");
+
+    // Load Winter OBJ models
+    std::cout << "[ISLAND] Loading winter OBJ models..." << std::endl;
+    Mesh* winterBlockLarge = LoadIslandOBJ("assets/models/island/winter/block-snow-large.obj");
+    Mesh* winterBlockLow = LoadIslandOBJ("assets/models/island/winter/block-snow-low.obj");
+    Mesh* winterOverhangEdge = LoadIslandOBJ("assets/models/island/winter/block-snow-overhang-edge.obj");
+    Mesh* winterOverhangCorner = LoadIslandOBJ("assets/models/island/winter/block-snow-overhang-corner.obj");
+    Mesh* winterTreeSnow = LoadIslandOBJ("assets/models/island/winter/tree-snow.obj");
+    Mesh* winterTreePineSnow = LoadIslandOBJ("assets/models/island/winter/tree-pine-snow.obj");
+    Mesh* winterRocks = LoadIslandOBJ("assets/models/island/winter/rocks.obj");
+    Mesh* winterLadder = LoadIslandOBJ("assets/models/island/winter/ladder.obj");
+    Mesh* winterCrate = LoadIslandOBJ("assets/models/island/winter/crate.obj");
+    Mesh* winterFlag = LoadIslandOBJ("assets/models/island/winter/flag.obj");
+
+    // Build Spring scene with local transforms (Kenney-style layered island)
+    std::cout << "[ISLAND] Building spring scene graph..." << std::endl;
+    if (springBlockLarge) {
+        islandSpringParts.push_back({springBlockLarge,
+            Matrix4::Translation(Vector3(0, 0, 0)) * Matrix4::Scale(Vector3(1.2f, 1.0f, 1.2f))});
+    }
+    if (springBlockLow) {
+        islandSpringParts.push_back({springBlockLow,
+            Matrix4::Translation(Vector3(1.2f, -0.4f, 0.0f))});
+    }
+    if (springOverhangEdge) {
+        islandSpringParts.push_back({springOverhangEdge,
+            Matrix4::Translation(Vector3(0, -0.8f, 1.0f))});
+    }
+    if (springOverhangCorner) {
+        islandSpringParts.push_back({springOverhangCorner,
+            Matrix4::Translation(Vector3(0, -0.8f, -1.0f))});
+    }
+    if (springRocks) {
+        islandSpringParts.push_back({springRocks,
+            Matrix4::Translation(Vector3(-1.0f, -0.2f, 0.7f))});
+    }
+    if (springTree) {
+        islandSpringParts.push_back({springTree,
+            Matrix4::Translation(Vector3(-0.9f, 0.6f, -0.7f))});
+    }
+    if (springTreePine) {
+        islandSpringParts.push_back({springTreePine,
+            Matrix4::Translation(Vector3(0.9f, 0.6f, 0.7f))});
+    }
+    if (springFlowers) {
+        islandSpringParts.push_back({springFlowers,
+            Matrix4::Translation(Vector3(0, 0.5f, 0.6f))});
+    }
+    if (springLadder) {
+        islandSpringParts.push_back({springLadder,
+            Matrix4::Translation(Vector3(1.0f, -0.2f, 0.0f)) *
+            Matrix4::Rotation(15.0f * 3.14159f / 180.0f, Vector3(0, 0, 1))});
+    }
+    if (springCrate) {
+        islandSpringParts.push_back({springCrate,
+            Matrix4::Translation(Vector3(0.7f, 0.6f, -0.5f))});
+    }
+    if (springFlag) {
+        islandSpringParts.push_back({springFlag,
+            Matrix4::Translation(Vector3(0.8f, 0.8f, -0.6f))});
+    }
+
+    // Build Winter scene with local transforms
+    std::cout << "[ISLAND] Building winter scene graph..." << std::endl;
+    if (winterBlockLarge) {
+        islandWinterParts.push_back({winterBlockLarge,
+            Matrix4::Translation(Vector3(0, 0, 0)) * Matrix4::Scale(Vector3(1.2f, 1.0f, 1.2f))});
+    }
+    if (winterBlockLow) {
+        islandWinterParts.push_back({winterBlockLow,
+            Matrix4::Translation(Vector3(1.2f, -0.4f, 0.0f))});
+    }
+    if (winterOverhangEdge) {
+        islandWinterParts.push_back({winterOverhangEdge,
+            Matrix4::Translation(Vector3(0, -0.8f, 1.0f))});
+    }
+    if (winterOverhangCorner) {
+        islandWinterParts.push_back({winterOverhangCorner,
+            Matrix4::Translation(Vector3(0, -0.8f, -1.0f))});
+    }
+    if (winterRocks) {
+        islandWinterParts.push_back({winterRocks,
+            Matrix4::Translation(Vector3(-1.0f, -0.2f, 0.7f))});
+    }
+    if (winterTreeSnow) {
+        islandWinterParts.push_back({winterTreeSnow,
+            Matrix4::Translation(Vector3(-0.9f, 0.6f, -0.7f))});
+    }
+    if (winterTreePineSnow) {
+        islandWinterParts.push_back({winterTreePineSnow,
+            Matrix4::Translation(Vector3(0.9f, 0.6f, 0.7f))});
+    }
+    if (winterLadder) {
+        islandWinterParts.push_back({winterLadder,
+            Matrix4::Translation(Vector3(1.0f, -0.2f, 0.0f)) *
+            Matrix4::Rotation(15.0f * 3.14159f / 180.0f, Vector3(0, 0, 1))});
+    }
+    if (winterCrate) {
+        islandWinterParts.push_back({winterCrate,
+            Matrix4::Translation(Vector3(0.7f, 0.6f, -0.5f))});
+    }
+    if (winterFlag) {
+        islandWinterParts.push_back({winterFlag,
+            Matrix4::Translation(Vector3(0.8f, 0.8f, -0.6f))});
+    }
+
+    std::cout << "[ISLAND] spring count = " << islandSpringParts.size() << std::endl;
+    std::cout << "[ISLAND] winter count = " << islandWinterParts.size() << std::endl;
+
+    islandAssetsLoaded = true;
+    std::cout << "=== [ISLAND] Island Assets Init Complete ===" << std::endl;
+
+    BuildIslandSceneGraph();
+}
+
+// ============================================================================
+// REPLACE BuildIslandSceneGraph() (lines 3175-1985) with this:
+// ============================================================================
+
+void NclglRenderer::BuildIslandSceneGraph() {
+    std::cout << "[ISLAND] Building scene graph for season: " << GetSeasonModeName() << "\n";
+
+    // Point to the active season's parts list
+    if (season == SeasonMode::Spring) {
+        currentIslandParts = &islandSpringParts;
+    } else {
+        currentIslandParts = &islandWinterParts;
+    }
+
+    std::cout << "[ISLAND] Active parts: " << currentIslandParts->size() << "\n";
+}
+
+// ============================================================================
+// REPLACE DrawIslandOnWaterSphere() with this (starting around line 3187):
+// ============================================================================
+
+void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
+    static bool firstRun = true;
+    static float diagTimer = 0.0f;
+    diagTimer += dt;
+
+    if (!islandAssetsLoaded || !currentIslandParts || currentIslandParts->empty()) {
+        if (firstRun) {
+            std::cout << "[ERR] DrawIslandOnWaterSphere: assets not loaded or parts empty!" << std::endl;
+            firstRun = false;
+        }
+        return;
+    }
+
+    // Update island animation time
+    islandGlobalTime += dt;
+
+    // Calculate island position and animation
+    const float t = islandGlobalTime;
+    const float R = 1.5f;  // Water sphere radius
+    const float pi = 3.14159265359f;
+    const float bob = islandBobAmp * R * sinf(2.0f * pi * islandBobHz * t);
+    const float y = R + islandBaseLift * R + bob;
+    Vector3 pos = Vector3(0, y, 0);
+
+    if (firstRun || diagTimer >= 2.0f) {
+        std::cout << "=== [ISLAND][POS] Island Position ===" << std::endl;
+        std::cout << "[ISLAND][POS] R=" << R
+                  << " posY=" << y
+                  << " baseLift=" << islandBaseLift
+                  << " bob=" << bob
+                  << " scale=" << islandScale << std::endl;
+        if (y < R) {
+            std::cout << "[ISLAND][ERR] Island inside the sphere — increase baseLift or scale." << std::endl;
+        }
+    }
+
+    // Tilt angles
+    float tiltX = (islandTiltDeg * pi / 180.0f) * sinf(2.0f * pi * islandTiltHz * t);
+    float tiltZ = (islandTiltDeg * pi / 180.0f) * cosf(2.0f * pi * islandTiltHz * t + 1.3f);
+    islandYawAccumulator += islandYawDegPerSec * dt;
+    float yaw = islandYawAccumulator * pi / 180.0f;
+
+    // Build root island matrix
+    Matrix4 islandRoot =
+        Matrix4::Translation(pos) *
+        Matrix4::Rotation(yaw, Vector3(0, 1, 0)) *
+        Matrix4::Rotation(tiltX, Vector3(1, 0, 0)) *
+        Matrix4::Rotation(tiltZ, Vector3(0, 0, 1)) *
+        Matrix4::Scale(Vector3(islandScale, islandScale, islandScale));
+
+    // Shader setup
+    if (!shader) {
+        if (firstRun) std::cout << "[ERR] shader is nullptr!" << std::endl;
+        return;
+    }
+
+    glUseProgram(shader->GetProgram());
+
+    if (firstRun || diagTimer >= 2.0f) {
+        GLint prog = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
+        std::cout << "[ISLAND][SHADER] active program = " << prog << std::endl;
+
+        GLint locDiffuse = glGetUniformLocation(shader->GetProgram(), "diffuseTex");
+        std::cout << "[ISLAND][SHADER] diffuseTex location = " << locDiffuse << std::endl;
+        if (locDiffuse < 0) {
+            std::cout << "[ISLAND][ERR][SHADER] diffuseTex not found!" << std::endl;
+        }
+
+        GLint locModel = glGetUniformLocation(shader->GetProgram(), "modelMatrix");
+        std::cout << "[ISLAND][SHADER] modelMatrix location = " << locModel << std::endl;
+        if (locModel < 0) {
+            std::cout << "[ISLAND][ERR][SHADER] modelMatrix not found!" << std::endl;
+        }
+    }
+
+    // Bind colormap texture
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, islandColormapTex);
+    glUniform1i(glGetUniformLocation(shader->GetProgram(), "diffuseTex"), 0);
+
+    // Set view and projection matrices (same for all parts)
+    glUniformMatrix4fv(glGetUniformLocation(shader->GetProgram(), "viewMatrix"), 1, false, viewMatrix.values);
+    glUniformMatrix4fv(glGetUniformLocation(shader->GetProgram(), "projMatrix"), 1, false, projMatrix.values);
+
+    if (firstRun || diagTimer >= 2.0f) {
+        GLboolean cull;
+        glGetBooleanv(GL_CULL_FACE, &cull);
+        std::cout << "[ISLAND] CULL_FACE = " << (cull ? "ON" : "OFF") << std::endl;
+
+        GLboolean depth;
+        glGetBooleanv(GL_DEPTH_TEST, &depth);
+        std::cout << "[ISLAND] DEPTH_TEST = " << (depth ? "ON" : "OFF") << std::endl;
+    }
+
+    glDisable(GL_CULL_FACE);
+
+    // Draw all island parts with their local transforms
+    int drawnCount = 0;
+    for (const IslandPart& part : *currentIslandParts) {
+        if (part.mesh) {
+            Matrix4 model = islandRoot * part.localTransform;
+            glUniformMatrix4fv(glGetUniformLocation(shader->GetProgram(), "modelMatrix"), 1, false, model.values);
+            part.mesh->Draw();
+            drawnCount++;
+        }
+    }
+
+    // Check for OpenGL errors
+    GLenum err = glGetError();
+    if (err != GL_NO_ERROR) {
+        std::cout << "[ERR][GL] OpenGL error code = " << err << std::endl;
+    }
+
+    // Re-enable culling
+    glEnable(GL_CULL_FACE);
+
+    if (firstRun || diagTimer >= 2.0f) {
+        std::cout << "[RENDER_STAGE] island: drew " << drawnCount
+                  << " parts, season=" << GetSeasonModeName() << std::endl;
+        std::cout << "====================================" << std::endl;
+        diagTimer = 0.0f;
+        firstRun = false;
+    }
+}

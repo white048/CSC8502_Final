@@ -122,12 +122,14 @@ protected:
     int     fpsFrameCount;
     float   lastFPS;
 
-    // Camera control
-    float   cameraYaw;
-    float   cameraPitch;
-    Vector3 cameraPosition;
-    float   cameraSpeed;
-    float   mouseSensitivity;
+    // Camera control (Unity-style Free Fly)
+    Vector3 camPos;              // World position
+    float   camYaw;              // Yaw angle (degrees, Y-axis rotation)
+    float   camPitch;            // Pitch angle (degrees, X-axis rotation)
+    float   moveSpeed;           // Base movement speed
+    float   moveSpeedFast;       // Fast movement speed (Shift)
+    float   moveSpeedSlow;       // Slow movement speed (Ctrl)
+    float   mouseSensitivity;    // Mouse rotation sensitivity
 
     // Coordinate axes
     GLuint  axesVAO;
@@ -214,6 +216,7 @@ protected:
     bool    prevKeyStateF6;
     bool    prevKeyStateF7;
     bool    prevKeyStateF8;
+    bool    prevKeyStateF9;      // Edge-triggered for snow debug mode
     bool    prevKeyState4;       // Edge-triggered for geometry mode cycling
     bool    prevKeyState5;       // Edge-triggered for season mode cycling
     float   keyDebounceTimer;
@@ -299,7 +302,10 @@ protected:
     GLuint snowflakeTex;
     Shader* snowShader;
     Mesh* snowQuadMesh;          // Single quad for snow particles
+    GLuint snowDebugVAO;         // VAO for fullscreen triangle in Stage D.2
     bool snowInited;
+    bool debugSnowOnlyMode;      // DEBUG: Only render snow, freeze camera
+    bool debugFreezeIslandBob;   // DEBUG: Disable island bobbing for camera testing
 
     // Island methods
     Mesh* LoadIslandOBJ(const std::string& path);  // Simple OBJ loader for island models

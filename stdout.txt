@@ -1,0 +1,1400 @@
+========================================
+CSC8502 Final - Blue Rotating Cube
+========================================
+[Step 1] Creating Window...
+[Step 1a] Checking window initialization...
+[OK] Window created successfully.
+[Step 2] Creating Renderer (this creates OpenGL context)...
+[OGLRenderer] Constructor started
+[OGLRenderer] Window handle obtained: 0000000000040B2C
+[OGLRenderer] Device context created successfully
+[OGLRenderer] About to create temporary context
+[OGLRenderer] Temporary context created, making it current
+[OGLRenderer] Temporary context is now current
+[OGLRenderer] About to initialize GLAD for temporary context
+[OGLRenderer] gladLoadGL returned: 1
+[OGLRenderer] GLAD initialized successfully, version: 1
+OGLRenderer::OGLRenderer(): Maximum OGL version supported is 4.6
+[TEX] Using STB-only texture path (SOIL removed)
+[OpenGL] Stage=OGLRenderer::OGLRenderer - post context initialisation code=GL_NO_ERROR
+[Step 2a] Setting renderer on window...
+[OpenGL] Stage=OGLRenderer::Resize code=GL_NO_ERROR
+[OK] Renderer created and OpenGL context established.
+[Step 3] Verifying GLAD and OpenGL are ready...
+[OK] GLAD already initialized. OpenGL Version: 4.6.0 - Build 32.0.101.6737
+[Step 4] Initialize renderer assets (shaders, mesh, camera)...
+[Renderer] Starting post-context initialization...
+[Renderer] Initializing minimal triangle pipeline...
+[OpenGL] Stage=NclglRenderer::InitMinimalTrianglePipeline code=GL_NO_ERROR
+[Renderer] Minimal triangle pipeline ready.
+[Renderer] Loading assets (shader, mesh, camera)...
+[LoadAssets] Starting asset loading...
+[LoadAssets] Camera created
+Compiling Shader...
+[ShaderLoader] Requested: VertexColorVert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\VertexColorVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\VertexColorVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\VertexColorVert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\VertexColorVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\VertexColorVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\VertexColorVert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\VertexColorVert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :layout(location = 1) in vec4 colour;
+(4) :
+(5) :out vec4 fragColor;
+(6) :
+(7) :uniform mat4 modelMatrix;
+(8) :uniform mat4 viewMatrix;
+(9) :uniform mat4 projMatrix;
+(10) :
+(11) :void main() {
+(12) :    gl_Position = projMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+(13) :    fragColor = colour;
+(14) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: VertexColorFrag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\VertexColorFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\VertexColorFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\VertexColorFrag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\VertexColorFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\VertexColorFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\VertexColorFrag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\VertexColorFrag.glsl"
+(1) :#version 330 core
+(2) :in vec4 fragColor;
+(3) :
+(4) :out vec4 fragOutput;
+(5) :
+(6) :void main() {
+(7) :    fragOutput = fragColor;
+(8) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[LoadAssets] VertexColor shader loaded
+[Shader] Active uniforms (3):
+  [0] modelMatrix (location=2)
+  [1] projMatrix (location=0)
+  [2] viewMatrix (location=1)
+Compiling Shader...
+[ShaderLoader] Requested: LightingVert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\LightingVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\LightingVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\LightingVert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\LightingVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\LightingVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\LightingVert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\LightingVert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :layout(location = 1) in vec4 colour;
+(4) :layout(location = 2) in vec2 texCoord;
+(5) :layout(location = 3) in vec3 normal;
+(6) :
+(7) :out vec3 fragPos;
+(8) :out vec3 fragNormal;
+(9) :out vec4 fragColor;
+(10) :out vec2 fragTexCoord;
+(11) :
+(12) :uniform mat4 modelMatrix;
+(13) :uniform mat4 viewMatrix;
+(14) :uniform mat4 projMatrix;
+(15) :
+(16) :void main() {
+(17) :    // Transform position to world space
+(18) :    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+(19) :    fragPos = worldPos.xyz;
+(20) :
+(21) :    // Transform normal to world space (use normal matrix for non-uniform scaling)
+(22) :    fragNormal = mat3(transpose(inverse(modelMatrix))) * normal;
+(23) :
+(24) :    // Pass through color and texcoord
+(25) :    fragColor = colour;
+(26) :    fragTexCoord = texCoord;
+(27) :
+(28) :    // Final position
+(29) :    gl_Position = projMatrix * viewMatrix * worldPos;
+(30) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: LightingFrag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\LightingFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\LightingFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\LightingFrag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\LightingFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\LightingFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\LightingFrag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\LightingFrag.glsl"
+(1) :#version 330 core
+(2) :in vec3 fragPos;
+(3) :in vec3 fragNormal;
+(4) :in vec4 fragColor;
+(5) :in vec2 fragTexCoord;
+(6) :
+(7) :out vec4 fragOutput;
+(8) :
+(9) :// Phong lighting parameters
+(10) :uniform vec3 u_LightPos;
+(11) :uniform vec3 u_LightColor;
+(12) :uniform vec3 u_ViewPos;
+(13) :uniform float u_Shininess;
+(14) :uniform bool u_LightingEnabled;
+(15) :
+(16) :void main() {
+(17) :    if (!u_LightingEnabled) {
+(18) :        // No lighting - just use vertex color
+(19) :        fragOutput = fragColor;
+(20) :        return;
+(21) :    }
+(22) :
+(23) :    // Normalize interpolated normal
+(24) :    vec3 norm = normalize(fragNormal);
+(25) :
+(26) :    // Ambient
+(27) :    float ambientStrength = 0.2;
+(28) :    vec3 ambient = ambientStrength * u_LightColor;
+(29) :
+(30) :    // Diffuse
+(31) :    vec3 lightDir = normalize(u_LightPos - fragPos);
+(32) :    float diff = max(dot(norm, lightDir), 0.0);
+(33) :    vec3 diffuse = diff * u_LightColor;
+(34) :
+(35) :    // Specular
+(36) :    vec3 viewDir = normalize(u_ViewPos - fragPos);
+(37) :    vec3 reflectDir = reflect(-lightDir, norm);
+(38) :    float spec = pow(max(dot(viewDir, reflectDir), 0.0), u_Shininess);
+(39) :    vec3 specular = spec * u_LightColor;
+(40) :
+(41) :    // Combine lighting with base color
+(42) :    vec3 result = (ambient + diffuse + specular) * fragColor.rgb;
+(43) :    fragOutput = vec4(result, fragColor.a);
+(44) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[LoadAssets] Lighting shader loaded
+[Shader] Active uniforms (8):
+  [0] modelMatrix (location=0)
+  [1] projMatrix (location=1)
+  [2] viewMatrix (location=2)
+  [3] u_LightColor (location=4)
+  [4] u_LightPos (location=5)
+  [5] u_LightingEnabled (location=3)
+  [6] u_Shininess (location=7)
+  [7] u_ViewPos (location=6)
+Compiling Shader...
+[ShaderLoader] Requested: TexturedVert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\TexturedVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\TexturedVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\TexturedVert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\TexturedVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\TexturedVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\TexturedVert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\TexturedVert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :layout(location = 1) in vec4 colour;
+(4) :layout(location = 2) in vec2 texCoord;
+(5) :
+(6) :out vec4 fragColor;
+(7) :out vec2 fragTexCoord;
+(8) :
+(9) :uniform mat4 modelMatrix;
+(10) :uniform mat4 viewMatrix;
+(11) :uniform mat4 projMatrix;
+(12) :
+(13) :void main() {
+(14) :    gl_Position = projMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+(15) :    fragColor = colour;
+(16) :    fragTexCoord = texCoord;
+(17) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: TexturedFrag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\TexturedFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\TexturedFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\TexturedFrag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\TexturedFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\TexturedFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\TexturedFrag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\TexturedFrag.glsl"
+(1) :#version 330 core
+(2) :in vec4 fragColor;
+(3) :in vec2 fragTexCoord;
+(4) :
+(5) :out vec4 fragOutput;
+(6) :
+(7) :uniform sampler2D u_Texture;
+(8) :uniform bool u_UseTexture;
+(9) :
+(10) :void main() {
+(11) :    if (u_UseTexture) {
+(12) :        // Sample texture and multiply by vertex color
+(13) :        vec4 texColor = texture(u_Texture, fragTexCoord);
+(14) :        fragOutput = texColor * fragColor;
+(15) :    } else {
+(16) :        // Just use vertex color
+(17) :        fragOutput = fragColor;
+(18) :    }
+(19) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[LoadAssets] Textured shader loaded
+[Shader] Active uniforms (5):
+  [0] modelMatrix (location=2)
+  [1] projMatrix (location=0)
+  [2] viewMatrix (location=1)
+  [3] u_Texture (location=4)
+  [4] u_UseTexture (location=3)
+Compiling Shader...
+[ShaderLoader] Requested: PostProcessVert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\PostProcessVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\PostProcessVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PostProcessVert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\PostProcessVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\PostProcessVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\PostProcessVert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PostProcessVert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :layout(location = 2) in vec2 texCoord;
+(4) :
+(5) :out vec2 fragTexCoord;
+(6) :
+(7) :void main() {
+(8) :    gl_Position = vec4(position, 1.0);
+(9) :    fragTexCoord = texCoord;
+(10) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: PostProcessFrag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\PostProcessFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\PostProcessFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PostProcessFrag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\PostProcessFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\PostProcessFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\PostProcessFrag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PostProcessFrag.glsl"
+(1) :#version 330 core
+(2) :in vec2 fragTexCoord;
+(3) :
+(4) :out vec4 fragOutput;
+(5) :
+(6) :uniform sampler2D u_ScreenTexture;
+(7) :uniform int u_PostProcessMode; // 0=none, 1=grayscale, 2=invert
+(8) :
+(9) :void main() {
+(10) :    vec4 color = texture(u_ScreenTexture, fragTexCoord);
+(11) :
+(12) :    if (u_PostProcessMode == 1) {
+(13) :        // Grayscale
+(14) :        float gray = dot(color.rgb, vec3(0.299, 0.587, 0.114));
+(15) :        fragOutput = vec4(vec3(gray), color.a);
+(16) :    }
+(17) :    else if (u_PostProcessMode == 2) {
+(18) :        // Invert
+(19) :        fragOutput = vec4(1.0 - color.rgb, color.a);
+(20) :    }
+(21) :    else {
+(22) :        // No effect
+(23) :        fragOutput = color;
+(24) :    }
+(25) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[LoadAssets] PostProcess shader loaded
+Compiling Shader...
+[ShaderLoader] Requested: PBR_Vert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\PBR_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\PBR_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PBR_Vert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\PBR_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\PBR_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\PBR_Vert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PBR_Vert.glsl"
+(1) :#version 330 core
+(2) :
+(3) :layout(location = 0) in vec3 position;
+(4) :layout(location = 1) in vec4 colour;
+(5) :layout(location = 2) in vec2 texCoord;
+(6) :layout(location = 3) in vec3 normal;
+(7) :layout(location = 4) in vec4 tangent;
+(8) :
+(9) :// Output to fragment shader
+(10) :out vec3 fragPos;          // World-space position
+(11) :out vec3 fragNormal;       // World-space normal
+(12) :out vec2 fragTexCoord;     // UV coordinates
+(13) :out vec4 fragColor;        // Vertex color (fallback)
+(14) :out mat3 fragTBN;          // Tangent-space to world-space transform
+(15) :
+(16) :uniform mat4 modelMatrix;
+(17) :uniform mat4 viewMatrix;
+(18) :uniform mat4 projMatrix;
+(19) :
+(20) :void main() {
+(21) :    // Transform position to world space
+(22) :    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+(23) :    fragPos = worldPos.xyz;
+(24) :
+(25) :    // Transform normal to world space (use normal matrix for non-uniform scaling)
+(26) :    mat3 normalMatrix = mat3(transpose(inverse(modelMatrix)));
+(27) :    vec3 N = normalize(normalMatrix * normal);
+(28) :    fragNormal = N;
+(29) :
+(30) :    // Transform tangent to world space
+(31) :    vec3 T = normalize(normalMatrix * tangent.xyz);
+(32) :
+(33) :    // Re-orthogonalize T with respect to N
+(34) :    T = normalize(T - dot(T, N) * N);
+(35) :
+(36) :    // Calculate bitangent (handedness from tangent.w)
+(37) :    vec3 B = cross(N, T) * tangent.w;
+(38) :
+(39) :    // Build TBN matrix (tangent space -> world space)
+(40) :    fragTBN = mat3(T, B, N);
+(41) :
+(42) :    // Pass through color and texcoord
+(43) :    fragColor = colour;
+(44) :    fragTexCoord = texCoord;
+(45) :
+(46) :    // Final position
+(47) :    gl_Position = projMatrix * viewMatrix * worldPos;
+(48) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: PBR_Frag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\PBR_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\PBR_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PBR_Frag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\PBR_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\PBR_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\PBR_Frag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PBR_Frag.glsl"
+(1) :#version 330 core
+(2) :
+(3) :in vec3 fragPos;
+(4) :in vec3 fragNormal;
+(5) :in vec2 fragTexCoord;
+(6) :in vec4 fragColor;
+(7) :in mat3 fragTBN;
+(8) :
+(9) :out vec4 fragOutput;
+(10) :
+(11) :// Material textures
+(12) :uniform sampler2D uAlbedoTex;
+(13) :uniform sampler2D uNormalTex;
+(14) :uniform sampler2D uMetalTex;
+(15) :uniform sampler2D uRoughTex;
+(16) :
+(17) :// PBR parameters
+(18) :uniform vec3 uCamPos;
+(19) :uniform vec3 uLightPos;
+(20) :uniform vec3 uLightColor;
+(21) :uniform float uLightIntensity;
+(22) :uniform float uAmbientStrength;
+(23) :
+(24) :// Rendering parameters
+(25) :uniform float uExposure;
+(26) :uniform int uToneMappingMode;  // 0=Reinhard, 1=ACES
+(27) :
+(28) :// Toggle switches (changed from bool to int to prevent driver optimization)
+(29) :uniform int uUseNormalMap;
+(30) :uniform int uUseGamma;
+(31) :uniform int uLightingEnabled;
+(32) :uniform int uManualGamma;     // Manual gamma correction (when FRAMEBUFFER_SRGB disabled)
+(33) :uniform int uInvertGreen;     // Invert normal map G channel (DX ↔ OpenGL) [F8]
+(34) :uniform int uUseIBL;          // Toggle IBL [F5]
+(35) :
+(36) :// IBL textures
+(37) :uniform samplerCube uIrradianceMap;
+(38) :uniform samplerCube uPrefilterMap;
+(39) :uniform sampler2D uBRDFLUT;
+(40) :
+(41) :// PBR constants
+(42) :const float PI = 3.14159265359;
+(43) :const vec3 F0_DIELECTRIC = vec3(0.04); // Non-metal base reflectance
+(44) :
+(45) :// ============================================================================
+(46) :// UTILITY FUNCTIONS
+(47) :// ============================================================================
+(48) :
+(49) :// sRGB to Linear conversion
+(50) :vec3 sRGBToLinear(vec3 srgb) {
+(51) :    return pow(srgb, vec3(2.2));
+(52) :}
+(53) :
+(54) :// Linear to sRGB conversion
+(55) :vec3 linearToSRGB(vec3 linear) {
+(56) :    return pow(linear, vec3(1.0 / 2.2));
+(57) :}
+(58) :
+(59) :// Tone mapping: Reinhard
+(60) :vec3 tonemapReinhard(vec3 color) {
+(61) :    return color / (color + vec3(1.0));
+(62) :}
+(63) :
+(64) :// Tone mapping: ACES (Narkowicz 2015 approximation)
+(65) :vec3 tonemapACES(vec3 color) {
+(66) :    float a = 2.51;
+(67) :    float b = 0.03;
+(68) :    float c = 2.43;
+(69) :    float d = 0.59;
+(70) :    float e = 0.14;
+(71) :    return clamp((color * (a * color + b)) / (color * (c * color + d) + e), 0.0, 1.0);
+(72) :}
+(73) :
+(74) :// ============================================================================
+(75) :// PBR BRDF COMPONENTS (Cook-Torrance)
+(76) :// ============================================================================
+(77) :
+(78) :// Normal Distribution Function (GGX/Trowbridge-Reitz)
+(79) :float DistributionGGX(vec3 N, vec3 H, float roughness) {
+(80) :    float a = roughness * roughness;
+(81) :    float a2 = a * a;
+(82) :    float NdotH = max(dot(N, H), 0.0);
+(83) :    float NdotH2 = NdotH * NdotH;
+(84) :
+(85) :    float nom = a2;
+(86) :    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
+(87) :    denom = PI * denom * denom;
+(88) :
+(89) :    return nom / max(denom, 0.0001);
+(90) :}
+(91) :
+(92) :// Geometry Function (Smith-Schlick GGX)
+(93) :float GeometrySchlickGGX(float NdotV, float roughness) {
+(94) :    float r = (roughness + 1.0);
+(95) :    float k = (r * r) / 8.0; // Direct lighting
+(96) :
+(97) :    float nom = NdotV;
+(98) :    float denom = NdotV * (1.0 - k) + k;
+(99) :
+(100) :    return nom / max(denom, 0.0001);
+(101) :}
+(102) :
+(103) :float GeometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
+(104) :    float NdotV = max(dot(N, V), 0.0);
+(105) :    float NdotL = max(dot(N, L), 0.0);
+(106) :    float ggx1 = GeometrySchlickGGX(NdotV, roughness);
+(107) :    float ggx2 = GeometrySchlickGGX(NdotL, roughness);
+(108) :
+(109) :    return ggx1 * ggx2;
+(110) :}
+(111) :
+(112) :// Fresnel Equation (Schlick approximation)
+(113) :vec3 FresnelSchlick(float cosTheta, vec3 F0) {
+(114) :    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+(115) :}
+(116) :
+(117) :// ============================================================================
+(118) :// MAIN PBR LIGHTING
+(119) :// ============================================================================
+(120) :
+(121) :vec3 CalculatePBR(vec3 albedo, float metalness, float roughness, vec3 N, vec3 V, vec3 L, vec3 radiance) {
+(122) :    vec3 H = normalize(V + L);
+(123) :
+(124) :    // Calculate F0 (surface reflection at zero incidence)
+(125) :    // Metals use albedo as F0, dielectrics use 0.04
+(126) :    vec3 F0 = mix(F0_DIELECTRIC, albedo, metalness);
+(127) :
+(128) :    // Cook-Torrance BRDF
+(129) :    float NDF = DistributionGGX(N, H, roughness);
+(130) :    float G = GeometrySmith(N, V, L, roughness);
+(131) :    vec3 F = FresnelSchlick(max(dot(H, V), 0.0), F0);
+(132) :
+(133) :    // Specular component
+(134) :    vec3 numerator = NDF * G * F;
+(135) :    float denominator = 4.0 * max(dot(N, V), 0.0) * max(dot(N, L), 0.0);
+(136) :    vec3 specular = numerator / max(denominator, 0.0001);
+(137) :
+(138) :    // Diffuse component (energy conservation)
+(139) :    vec3 kS = F; // Specular contribution
+(140) :    vec3 kD = vec3(1.0) - kS; // Diffuse contribution
+(141) :    kD *= 1.0 - metalness; // Metals have no diffuse
+(142) :
+(143) :    float NdotL = max(dot(N, L), 0.0);
+(144) :
+(145) :    // Lambert diffuse
+(146) :    vec3 diffuse = kD * albedo / PI;
+(147) :
+(148) :    // Final lighting
+(149) :    return (diffuse + specular) * radiance * NdotL;
+(150) :}
+(151) :
+(152) :// ============================================================================
+(153) :// MAIN FUNCTION
+(154) :// ============================================================================
+(155) :
+(156) :void main() {
+(157) :    // Sample material textures
+(158) :    vec3 albedoSRGB = texture(uAlbedoTex, fragTexCoord).rgb;
+(159) :    vec3 albedo = sRGBToLinear(albedoSRGB); // Convert albedo to linear space
+(160) :
+(161) :    float metalness = texture(uMetalTex, fragTexCoord).r;
+(162) :    float roughness = texture(uRoughTex, fragTexCoord).r;
+(163) :    roughness = clamp(roughness, 0.05, 0.95); // Clamp to avoid extremes
+(164) :
+(165) :    // Calculate normal
+(166) :    vec3 N;
+(167) :    if (uUseNormalMap == 1) {
+(168) :        // Sample normal map (tangent space, OpenGL convention)
+(169) :        vec3 normalTS = texture(uNormalTex, fragTexCoord).xyz * 2.0 - 1.0;
+(170) :
+(171) :        // [FIX] F8 green channel inversion
+(172) :        if (uInvertGreen == 1) {
+(173) :            normalTS.g = -normalTS.g;
+(174) :        }
+(175) :
+(176) :        // Transform to world space using TBN matrix
+(177) :        N = normalize(fragTBN * normalTS);
+(178) :    } else {
+(179) :        N = normalize(fragNormal);
+(180) :    }
+(181) :
+(182) :    // View and light directions
+(183) :    vec3 V = normalize(uCamPos - fragPos);
+(184) :    vec3 L = normalize(uLightPos - fragPos);
+(185) :
+(186) :    // Light radiance (point light with intensity multiplier and gentle attenuation)
+(187) :    float distance = length(uLightPos - fragPos);
+(188) :    float k2 = 0.02;  // Quadratic attenuation
+(189) :    float attenuation = 1.0 / (1.0 + k2 * distance * distance);
+(190) :    vec3 radiance = uLightColor * uLightIntensity * attenuation;
+(191) :
+(192) :    // Calculate direct lighting (point light)
+(193) :    vec3 Lo = vec3(0.0);
+(194) :    if (uLightingEnabled == 1) {
+(195) :        Lo = CalculatePBR(albedo, metalness, roughness, N, V, L, radiance);
+(196) :    }
+(197) :
+(198) :    // [FIX] Branchless IBL mixing using float conversion
+(199) :    // Always calculate IBL contribution (driver cannot optimize out the textures)
+(200) :    vec3 F0 = mix(F0_DIELECTRIC, albedo, metalness);
+(201) :    vec3 F = FresnelSchlick(max(dot(N, V), 0.0), F0);
+(202) :    vec3 kS = F;
+(203) :    vec3 kD = vec3(1.0) - kS;
+(204) :    kD *= 1.0 - metalness;
+(205) :
+(206) :    // Diffuse IBL (irradiance)
+(207) :    vec3 irradiance = texture(uIrradianceMap, N).rgb;
+(208) :    vec3 diffuseIBL = irradiance * albedo;
+(209) :
+(210) :    // Specular IBL (prefiltered environment + BRDF LUT)
+(211) :    vec3 R = reflect(-V, N);
+(212) :    const float MAX_REFLECTION_LOD = 4.0;
+(213) :    float roughnessMip = roughness * MAX_REFLECTION_LOD;
+(214) :    vec3 prefilteredColor = textureLod(uPrefilterMap, R, roughnessMip).rgb;
+(215) :    vec2 brdf = texture(uBRDFLUT, vec2(max(dot(N, V), 0.0), roughness)).rg;
+(216) :    vec3 specularIBL = prefilteredColor * (F * brdf.x + brdf.y);
+(217) :
+(218) :    // Combine diffuse and specular IBL
+(219) :    vec3 ambientIBL = (kD * diffuseIBL + specularIBL) * uAmbientStrength;
+(220) :
+(221) :    // [FIX] Branchless mix: use float(uUseIBL) as weight
+(222) :    float iblWeight = float(uUseIBL);
+(223) :    Lo += ambientIBL * iblWeight;
+(224) :
+(225) :    // Fallback ambient when IBL is off
+(226) :    if (uLightingEnabled == 1 && uUseIBL == 0) {
+(227) :        vec3 ambient = uAmbientStrength * albedo;
+(228) :        Lo += ambient;
+(229) :    } else if (uLightingEnabled == 0) {
+(230) :        // No lighting at all, just show albedo
+(231) :        Lo = albedo;
+(232) :    }
+(233) :
+(234) :    // Apply exposure
+(235) :    vec3 color = Lo * uExposure;
+(236) :
+(237) :    // Apply tone mapping
+(238) :    if (uToneMappingMode == 0) {
+(239) :        color = tonemapReinhard(color);
+(240) :    } else {
+(241) :        color = tonemapACES(color);
+(242) :    }
+(243) :
+(244) :    // Manual gamma correction (only if FRAMEBUFFER_SRGB is disabled)
+(245) :    if (uManualGamma == 1) {
+(246) :        color = linearToSRGB(color);
+(247) :    }
+(248) :
+(249) :    fragOutput = vec4(color, 1.0);
+(250) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[LoadAssets] PBR shader loaded
+[Shader] Active uniforms (22):
+  [0] modelMatrix (location=0)
+  [1] projMatrix (location=1)
+  [2] viewMatrix (location=2)
+  [3] uAlbedoTex (location=3)
+  [4] uAmbientStrength (location=17)
+  [5] uBRDFLUT (location=16)
+  [6] uCamPos (location=9)
+  [7] uExposure (location=19)
+  [8] uInvertGreen (location=8)
+  [9] uIrradianceMap (location=14)
+  [10] uLightColor (location=11)
+  [11] uLightIntensity (location=12)
+  [12] uLightPos (location=10)
+  [13] uLightingEnabled (location=13)
+  [14] uManualGamma (location=21)
+  [15] uMetalTex (location=4)
+  [16] uNormalTex (location=7)
+  [17] uPrefilterMap (location=15)
+  [18] uRoughTex (location=5)
+  [19] uToneMappingMode (location=20)
+  [20] uUseIBL (location=18)
+  [21] uUseNormalMap (location=6)
+[ATTR] VAO Attribute Layout:
+  [0] position: offset=0, size=3*float=12 bytes
+  [1] color:    offset=N/A (separate buffer), size=4*float=16 bytes
+  [2] normal:   offset=N/A (separate buffer), size=3*float=12 bytes
+  [3] tangent:  offset=N/A (separate buffer), size=4*float=16 bytes
+  [4] texCoord: offset=N/A (separate buffer), size=2*float=8 bytes
+[ATTR] Mesh uploaded: hasTangent=false hasColor=true hasTexCoord=true hasNormal=true
+[ATTR] Mesh uploaded: hasTangent=true hasColor=true hasTexCoord=true hasNormal=true
+[ATTR] Mesh uploaded: hasTangent=false hasColor=true hasTexCoord=true hasNormal=false
+[LoadAssets] Cube, sphere (32x64), screen quad, and unit cube created
+[Texture] Procedural checkerboard created (64x64)
+[PBR] Loading Metal053B textures...
+  [OK] assets/textures/Metal053B_2K-JPG/Metal053B_2K-JPG_Color.jpg (w=2048, h=2048, ch=3) format=0x1907 internal=0x8c41
+  [OK] assets/textures/Metal053B_2K-JPG/Metal053B_2K-JPG_NormalGL.jpg (w=2048, h=2048, ch=3) format=0x1907 internal=0x8051
+  [OK] assets/textures/Metal053B_2K-JPG/Metal053B_2K-JPG_Metalness.jpg (w=2048, h=2048, ch=1) format=0x1903 internal=0x8229
+  [OK] assets/textures/Metal053B_2K-JPG/Metal053B_2K-JPG_Roughness.jpg (w=2048, h=2048, ch=1) format=0x1903 internal=0x8229
+[PBR] Texture loading complete
+[LoadAssets] Projection matrix created (1264x681)
+[Gamma] GL_FRAMEBUFFER_SRGB enabled
+[LoadAssets] Asset loading complete!
+=========================================
+[Controls] 4=Geo M=Shade N=Normal G=Gamma IJKL/UO=Light ,/.=LightInt
+           NumPad7/8=Amb -/+=Expo NumPad9=Tone Shift+N=InvertNormal
+=========================================
+[State] geom=Cube, shading=PBR, sRGB=ON, manualGamma=OFF
+        exposure=1.8, tone=ACES, ambient=0.1, lightIntensity=12
+[Light] pos=(2,3,2), color=(1,1,1)
+Compiling Shader...
+[ShaderLoader] Requested: Skybox_Vert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\Skybox_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\Skybox_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\Skybox_Vert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\Skybox_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\Skybox_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\Skybox_Vert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\Skybox_Vert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 aPos;
+(3) :
+(4) :out vec3 vDir;
+(5) :
+(6) :uniform mat4 uProj;
+(7) :uniform mat4 uView;
+(8) :
+(9) :void main() {
+(10) :    vDir = aPos;
+(11) :    vec4 pos = uProj * uView * vec4(aPos, 1.0);
+(12) :    gl_Position = pos.xyww; // Trick: z/w will always be 1.0 (far plane)
+(13) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: Skybox_Frag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\Skybox_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\Skybox_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\Skybox_Frag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\Skybox_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\Skybox_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\Skybox_Frag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\Skybox_Frag.glsl"
+(1) :#version 330 core
+(2) :out vec4 FragColor;
+(3) :
+(4) :in vec3 vDir;
+(5) :
+(6) :uniform samplerCube uSkybox;
+(7) :uniform int uSkyboxDebug; // [FIX] 0=normal, 1=pure magenta for debugging (F6 visibility)
+(8) :
+(9) :void main() {
+(10) :    // [FIX] Debug branch to verify shader is active
+(11) :    if (uSkyboxDebug == 1) {
+(12) :        FragColor = vec4(1.0, 0.0, 1.0, 1.0); // Pure magenta
+(13) :        return;
+(14) :    }
+(15) :
+(16) :    // Normal skybox rendering (no tone mapping)
+(17) :    vec3 color = texture(uSkybox, normalize(vDir)).rgb;
+(18) :    FragColor = vec4(color, 1.0);
+(19) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[Skybox] Shader loaded successfully
+[SKY] Loading six-face cubemap from: assets/textures/envmap_interstellar/
+[SKY] Loaded interstellar_rt.tga (1024x1024) -> POSITIVE_X (right)
+[SKY] Loaded interstellar_lf.tga (1024x1024) -> NEGATIVE_X (left)
+[SKY] Loaded interstellar_up.tga (1024x1024) -> POSITIVE_Y (up)
+[SKY] Loaded interstellar_dn.tga (1024x1024) -> NEGATIVE_Y (down)
+[SKY] Loaded interstellar_bk.tga (1024x1024) -> POSITIVE_Z (back)
+[SKY] Loaded interstellar_ft.tga (1024x1024) -> NEGATIVE_Z (front)
+[SKY] Six-face cubemap created successfully (texID=6)
+[SKY] Six-face cubemap texture ID=6
+=========================================
+[IBL] Starting IBL precomputation...
+=========================================
+[IBL] Loading HDR: assets/textures/hdr/venice_dawn_1_2k.hdr
+[IBL] HDR loaded: 2048x1024 (3 channels)
+[IBL] Step 1: Converting equirect to cubemap...
+Compiling Shader...
+[ShaderLoader] Requested: Equirect2Cube_Vert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\Equirect2Cube_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\Equirect2Cube_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\Equirect2Cube_Vert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\Equirect2Cube_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\Equirect2Cube_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\Equirect2Cube_Vert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\Equirect2Cube_Vert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :
+(4) :out vec3 localPos;
+(5) :
+(6) :uniform mat4 projection;
+(7) :uniform mat4 view;
+(8) :
+(9) :void main() {
+(10) :    localPos = position;
+(11) :    gl_Position = projection * view * vec4(localPos, 1.0);
+(12) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: Equirect2Cube_Frag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\Equirect2Cube_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\Equirect2Cube_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\Equirect2Cube_Frag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\Equirect2Cube_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\Equirect2Cube_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\Equirect2Cube_Frag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\Equirect2Cube_Frag.glsl"
+(1) :#version 330 core
+(2) :in vec3 localPos;
+(3) :out vec4 fragColor;
+(4) :
+(5) :uniform sampler2D uEquirectMap;
+(6) :
+(7) :const vec2 invAtan = vec2(0.1591, 0.3183);
+(8) :
+(9) :vec2 SampleSphericalMap(vec3 v) {
+(10) :    vec2 uv = vec2(atan(v.z, v.x), asin(v.y));
+(11) :    uv *= invAtan;
+(12) :    uv += 0.5;
+(13) :    return uv;
+(14) :}
+(15) :
+(16) :void main() {
+(17) :    vec2 uv = SampleSphericalMap(normalize(localPos));
+(18) :    vec3 color = texture(uEquirectMap, uv).rgb;
+(19) :    fragColor = vec4(color, 1.0);
+(20) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[IBL]   envCube: 128^2 RGB16F + mipmaps
+[IBL] Step 2: Generating irradiance cubemap...
+Compiling Shader...
+[ShaderLoader] Requested: IrradianceConvolution_Vert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\IrradianceConvolution_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\IrradianceConvolution_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\IrradianceConvolution_Vert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\IrradianceConvolution_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\IrradianceConvolution_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\IrradianceConvolution_Vert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\IrradianceConvolution_Vert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :
+(4) :out vec3 localPos;
+(5) :
+(6) :uniform mat4 projection;
+(7) :uniform mat4 view;
+(8) :
+(9) :void main() {
+(10) :    localPos = position;
+(11) :    gl_Position = projection * view * vec4(localPos, 1.0);
+(12) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: IrradianceConvolution_Frag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\IrradianceConvolution_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\IrradianceConvolution_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\IrradianceConvolution_Frag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\IrradianceConvolution_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\IrradianceConvolution_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\IrradianceConvolution_Frag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\IrradianceConvolution_Frag.glsl"
+(1) :#version 330 core
+(2) :in vec3 localPos;
+(3) :out vec4 fragColor;
+(4) :
+(5) :uniform samplerCube uEnvMap;
+(6) :
+(7) :const float PI = 3.14159265359;
+(8) :
+(9) :void main() {
+(10) :    // Tangent space calculation from world space normal
+(11) :    vec3 N = normalize(localPos);
+(12) :    vec3 irradiance = vec3(0.0);
+(13) :
+(14) :    vec3 up = vec3(0.0, 1.0, 0.0);
+(15) :    vec3 right = normalize(cross(up, N));
+(16) :    up = normalize(cross(N, right));
+(17) :
+(18) :    float sampleDelta = 0.025;
+(19) :    float nrSamples = 0.0;
+(20) :
+(21) :    for(float phi = 0.0; phi < 2.0 * PI; phi += sampleDelta) {
+(22) :        for(float theta = 0.0; theta < 0.5 * PI; theta += sampleDelta) {
+(23) :            // Spherical to cartesian (in tangent space)
+(24) :            vec3 tangentSample = vec3(sin(theta) * cos(phi), sin(theta) * sin(phi), cos(theta));
+(25) :            // Tangent space to world
+(26) :            vec3 sampleVec = tangentSample.x * right + tangentSample.y * up + tangentSample.z * N;
+(27) :
+(28) :            irradiance += texture(uEnvMap, sampleVec).rgb * cos(theta) * sin(theta);
+(29) :            nrSamples++;
+(30) :        }
+(31) :    }
+(32) :
+(33) :    irradiance = PI * irradiance * (1.0 / float(nrSamples));
+(34) :    fragColor = vec4(irradiance, 1.0);
+(35) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[IBL]   irradiance: 32^2 RGB16F
+[IBL] Step 3: Generating prefiltered cubemap...
+Compiling Shader...
+[ShaderLoader] Requested: PrefilterEnv_Vert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\PrefilterEnv_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\PrefilterEnv_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PrefilterEnv_Vert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\PrefilterEnv_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\PrefilterEnv_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\PrefilterEnv_Vert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PrefilterEnv_Vert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :
+(4) :out vec3 localPos;
+(5) :
+(6) :uniform mat4 projection;
+(7) :uniform mat4 view;
+(8) :
+(9) :void main() {
+(10) :    localPos = position;
+(11) :    gl_Position = projection * view * vec4(localPos, 1.0);
+(12) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: PrefilterEnv_Frag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\PrefilterEnv_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\PrefilterEnv_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PrefilterEnv_Frag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\PrefilterEnv_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\PrefilterEnv_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\PrefilterEnv_Frag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\PrefilterEnv_Frag.glsl"
+(1) :#version 330 core
+(2) :in vec3 localPos;
+(3) :out vec4 fragColor;
+(4) :
+(5) :uniform samplerCube uEnvMap;
+(6) :uniform float uRoughness;
+(7) :
+(8) :const float PI = 3.14159265359;
+(9) :
+(10) :float DistributionGGX(vec3 N, vec3 H, float roughness) {
+(11) :    float a = roughness * roughness;
+(12) :    float a2 = a * a;
+(13) :    float NdotH = max(dot(N, H), 0.0);
+(14) :    float NdotH2 = NdotH * NdotH;
+(15) :
+(16) :    float nom = a2;
+(17) :    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
+(18) :    denom = PI * denom * denom;
+(19) :
+(20) :    return nom / max(denom, 0.0001);
+(21) :}
+(22) :
+(23) :// http://holger.dammertz.org/stuff/notes_HammersleyOnHemisphere.html
+(24) :float RadicalInverse_VdC(uint bits) {
+(25) :    bits = (bits << 16u) | (bits >> 16u);
+(26) :    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+(27) :    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+(28) :    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+(29) :    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+(30) :    return float(bits) * 2.3283064365386963e-10; // / 0x100000000
+(31) :}
+(32) :
+(33) :vec2 Hammersley(uint i, uint N) {
+(34) :    return vec2(float(i) / float(N), RadicalInverse_VdC(i));
+(35) :}
+(36) :
+(37) :vec3 ImportanceSampleGGX(vec2 Xi, vec3 N, float roughness) {
+(38) :    float a = roughness * roughness;
+(39) :
+(40) :    float phi = 2.0 * PI * Xi.x;
+(41) :    float cosTheta = sqrt((1.0 - Xi.y) / (1.0 + (a*a - 1.0) * Xi.y));
+(42) :    float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
+(43) :
+(44) :    // Spherical to cartesian
+(45) :    vec3 H;
+(46) :    H.x = cos(phi) * sinTheta;
+(47) :    H.y = sin(phi) * sinTheta;
+(48) :    H.z = cosTheta;
+(49) :
+(50) :    // Tangent space to world space
+(51) :    vec3 up = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+(52) :    vec3 tangent = normalize(cross(up, N));
+(53) :    vec3 bitangent = cross(N, tangent);
+(54) :
+(55) :    vec3 sampleVec = tangent * H.x + bitangent * H.y + N * H.z;
+(56) :    return normalize(sampleVec);
+(57) :}
+(58) :
+(59) :void main() {
+(60) :    vec3 N = normalize(localPos);
+(61) :    vec3 R = N;
+(62) :    vec3 V = R;
+(63) :
+(64) :    const uint SAMPLE_COUNT = 1024u;
+(65) :    vec3 prefilteredColor = vec3(0.0);
+(66) :    float totalWeight = 0.0;
+(67) :
+(68) :    for(uint i = 0u; i < SAMPLE_COUNT; ++i) {
+(69) :        vec2 Xi = Hammersley(i, SAMPLE_COUNT);
+(70) :        vec3 H = ImportanceSampleGGX(Xi, N, uRoughness);
+(71) :        vec3 L = normalize(2.0 * dot(V, H) * H - V);
+(72) :
+(73) :        float NdotL = max(dot(N, L), 0.0);
+(74) :        if(NdotL > 0.0) {
+(75) :            // Sample from environment's mip level based on roughness/pdf
+(76) :            float D = DistributionGGX(N, H, uRoughness);
+(77) :            float NdotH = max(dot(N, H), 0.0);
+(78) :            float HdotV = max(dot(H, V), 0.0);
+(79) :            float pdf = D * NdotH / (4.0 * HdotV) + 0.0001;
+(80) :
+(81) :            float resolution = 128.0; // resolution of source cubemap (per face)
+(82) :            float saTexel = 4.0 * PI / (6.0 * resolution * resolution);
+(83) :            float saSample = 1.0 / (float(SAMPLE_COUNT) * pdf + 0.0001);
+(84) :
+(85) :            float mipLevel = uRoughness == 0.0 ? 0.0 : 0.5 * log2(saSample / saTexel);
+(86) :
+(87) :            prefilteredColor += textureLod(uEnvMap, L, mipLevel).rgb * NdotL;
+(88) :            totalWeight += NdotL;
+(89) :        }
+(90) :    }
+(91) :
+(92) :    prefilteredColor = prefilteredColor / totalWeight;
+(93) :    fragColor = vec4(prefilteredColor, 1.0);
+(94) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[IBL]   prefilter: 128^2 RGB16F, mips=5
+[IBL] Step 4: Generating BRDF LUT...
+Compiling Shader...
+[ShaderLoader] Requested: BRDF_Integrate_Vert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\BRDF_Integrate_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\BRDF_Integrate_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\BRDF_Integrate_Vert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\BRDF_Integrate_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\BRDF_Integrate_Vert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\BRDF_Integrate_Vert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\BRDF_Integrate_Vert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :layout(location = 2) in vec2 texCoord;
+(4) :
+(5) :out vec2 fragTexCoord;
+(6) :
+(7) :void main() {
+(8) :    fragTexCoord = texCoord;
+(9) :    gl_Position = vec4(position, 1.0);
+(10) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: BRDF_Integrate_Frag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\BRDF_Integrate_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\BRDF_Integrate_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\BRDF_Integrate_Frag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\BRDF_Integrate_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\BRDF_Integrate_Frag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\BRDF_Integrate_Frag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\BRDF_Integrate_Frag.glsl"
+(1) :#version 330 core
+(2) :in vec2 fragTexCoord;
+(3) :out vec4 fragColor;
+(4) :
+(5) :const float PI = 3.14159265359;
+(6) :
+(7) :float RadicalInverse_VdC(uint bits) {
+(8) :    bits = (bits << 16u) | (bits >> 16u);
+(9) :    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+(10) :    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+(11) :    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+(12) :    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+(13) :    return float(bits) * 2.3283064365386963e-10;
+(14) :}
+(15) :
+(16) :vec2 Hammersley(uint i, uint N) {
+(17) :    return vec2(float(i) / float(N), RadicalInverse_VdC(i));
+(18) :}
+(19) :
+(20) :vec3 ImportanceSampleGGX(vec2 Xi, vec3 N, float roughness) {
+(21) :    float a = roughness * roughness;
+(22) :
+(23) :    float phi = 2.0 * PI * Xi.x;
+(24) :    float cosTheta = sqrt((1.0 - Xi.y) / (1.0 + (a*a - 1.0) * Xi.y));
+(25) :    float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
+(26) :
+(27) :    vec3 H;
+(28) :    H.x = cos(phi) * sinTheta;
+(29) :    H.y = sin(phi) * sinTheta;
+(30) :    H.z = cosTheta;
+(31) :
+(32) :    vec3 up = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+(33) :    vec3 tangent = normalize(cross(up, N));
+(34) :    vec3 bitangent = cross(N, tangent);
+(35) :
+(36) :    vec3 sampleVec = tangent * H.x + bitangent * H.y + N * H.z;
+(37) :    return normalize(sampleVec);
+(38) :}
+(39) :
+(40) :float GeometrySchlickGGX(float NdotV, float roughness) {
+(41) :    float a = roughness;
+(42) :    float k = (a * a) / 2.0;
+(43) :
+(44) :    float nom = NdotV;
+(45) :    float denom = NdotV * (1.0 - k) + k;
+(46) :
+(47) :    return nom / denom;
+(48) :}
+(49) :
+(50) :float GeometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
+(51) :    float NdotV = max(dot(N, V), 0.0);
+(52) :    float NdotL = max(dot(N, L), 0.0);
+(53) :    float ggx2 = GeometrySchlickGGX(NdotV, roughness);
+(54) :    float ggx1 = GeometrySchlickGGX(NdotL, roughness);
+(55) :
+(56) :    return ggx1 * ggx2;
+(57) :}
+(58) :
+(59) :vec2 IntegrateBRDF(float NdotV, float roughness) {
+(60) :    vec3 V;
+(61) :    V.x = sqrt(1.0 - NdotV * NdotV);
+(62) :    V.y = 0.0;
+(63) :    V.z = NdotV;
+(64) :
+(65) :    float A = 0.0;
+(66) :    float B = 0.0;
+(67) :
+(68) :    vec3 N = vec3(0.0, 0.0, 1.0);
+(69) :
+(70) :    const uint SAMPLE_COUNT = 1024u;
+(71) :    for(uint i = 0u; i < SAMPLE_COUNT; ++i) {
+(72) :        vec2 Xi = Hammersley(i, SAMPLE_COUNT);
+(73) :        vec3 H = ImportanceSampleGGX(Xi, N, roughness);
+(74) :        vec3 L = normalize(2.0 * dot(V, H) * H - V);
+(75) :
+(76) :        float NdotL = max(L.z, 0.0);
+(77) :        float NdotH = max(H.z, 0.0);
+(78) :        float VdotH = max(dot(V, H), 0.0);
+(79) :
+(80) :        if(NdotL > 0.0) {
+(81) :            float G = GeometrySmith(N, V, L, roughness);
+(82) :            float G_Vis = (G * VdotH) / (NdotH * NdotV);
+(83) :            float Fc = pow(1.0 - VdotH, 5.0);
+(84) :
+(85) :            A += (1.0 - Fc) * G_Vis;
+(86) :            B += Fc * G_Vis;
+(87) :        }
+(88) :    }
+(89) :
+(90) :    A /= float(SAMPLE_COUNT);
+(91) :    B /= float(SAMPLE_COUNT);
+(92) :    return vec2(A, B);
+(93) :}
+(94) :
+(95) :void main() {
+(96) :    vec2 integratedBRDF = IntegrateBRDF(fragTexCoord.x, fragTexCoord.y);
+(97) :    fragColor = vec4(integratedBRDF, 0.0, 1.0);
+(98) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[IBL]   brdfLUT: 512^2 RG16F
+=========================================
+[IBL] Precompute completed in 192 ms
+[IBL] Texture IDs:
+  envEquirectTex:  7
+  envCubeMap:      8
+  irradianceCube:  9
+  prefilterCube:   10
+  brdfLUT:         11
+=========================================
+[IBL] Validating IBL textures...
+[IBL]   envCube 128x128 (ID=8)
+[IBL]   irradiance 32x32 (ID=9)
+[IBL]   prefilter 128x128 (ID=10)
+[IBL]   brdfLUT 512x512 (ID=11)
+[GLTF] Loading DamagedHelmet from GLTF...
+[ATTR] Mesh uploaded: hasTangent=false hasColor=false hasTexCoord=true hasNormal=true
+[MESH] Helmet verts=46356 indices=46356 submeshes=1 tris=15452
+[GLTF] Helmet loaded successfully
+  [OK] assets/models/DamagedHelmet/Default_albedo.jpg (w=2048, h=2048, ch=3) format=0x1907 internal=0x8c41
+  [OK] assets/models/DamagedHelmet/Default_normal.jpg (w=2048, h=2048, ch=3) format=0x1907 internal=0x8051
+  [OK] assets/models/DamagedHelmet/Default_metalRoughness.jpg (w=2048, h=2048, ch=3) format=0x1907 internal=0x8051
+  [OK] assets/models/DamagedHelmet/Default_AO.jpg (w=2048, h=2048, ch=3) format=0x1907 internal=0x8051
+  [OK] assets/models/DamagedHelmet/Default_emissive.jpg (w=2048, h=2048, ch=3) format=0x1907 internal=0x8c41
+[MODEL] DamagedHelmet textures loaded:
+  Albedo:     OK (ID=17)
+  Normal:     OK (ID=18)
+  MetalRough: OK (ID=19)
+  AO:         OK (ID=20)
+  Emissive:   OK (ID=21)
+[MAT] albedo=17 orm=19 normal=18, sRGB(albedo)=true, linear(orm/normal)=true
+
+[STATE] useIBL=ON, skybox=ON, shading=PBR, geom=Helmet, exposure=1.8, tone=ACES
+[Renderer] Assets loaded successfully.
+[Axes] Initializing coordinate axes...
+Compiling Shader...
+[ShaderLoader] Requested: AxisVert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\AxisVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\AxisVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\AxisVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\AxisVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\AxisVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\AxisVert.glsl" | exists=NO
+[ShaderLoader] ERROR: Failed to locate shader file after probing candidates.
+Loading failed!
+Compiling Shader...
+[ShaderLoader] Requested: AxisFrag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\AxisFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\AxisFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\AxisFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\AxisFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\AxisFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\AxisFrag.glsl" | exists=NO
+[ShaderLoader] ERROR: Failed to locate shader file after probing candidates.
+Loading failed!
+Link Log:
+Link called without any attached shader objects.
+
+[Axes] Warning: Could not load axis shaders, trying basic shaders...
+Compiling Shader...
+[ShaderLoader] Requested: BasicVert.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\BasicVert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\BasicVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\BasicVert.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\BasicVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\BasicVert.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\BasicVert.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\BasicVert.glsl"
+(1) :#version 330 core
+(2) :layout(location = 0) in vec3 position;
+(3) :layout(location = 1) in vec4 colour;
+(4) :
+(5) :out vec4 vertColor;
+(6) :
+(7) :uniform mat4 modelMatrix;
+(8) :uniform mat4 viewMatrix;
+(9) :uniform mat4 projMatrix;
+(10) :
+(11) :void main(){
+(12) :    gl_Position = projMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+(13) :    vertColor = colour;
+(14) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+Compiling Shader...
+[ShaderLoader] Requested: BasicFrag.glsl
+[ShaderLoader] Current working directory: "E:\\CppStudy\\CSC8502_Final"
+[ShaderLoader] Executable directory: "E:\\CppStudy\\CSC8502_Final\\x64\\Release"
+[ShaderLoader] Macro SHADERDIR: "E:/CppStudy/CSC8502_Final/external/CSC8502 GLTF/Shaders/"
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\BasicFrag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\BasicFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\assets\\shaders\\BasicFrag.glsl" | exists=YES
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\BasicFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\Release\\assets\\shaders\\BasicFrag.glsl" | exists=NO
+[ShaderLoader] Probe => "E:\\CppStudy\\CSC8502_Final\\x64\\assets\\shaders\\BasicFrag.glsl" | exists=NO
+[ShaderLoader] Using resolved path: "E:\\CppStudy\\CSC8502_Final\\external\\CSC8502 GLTF\\Shaders\\BasicFrag.glsl"
+(1) :#version 330 core
+(2) :in vec4 vertColor;
+(3) :out vec4 fragColor;
+(4) :
+(5) :void main(){
+(6) :    fragColor = vertColor;  // Use vertex color (blue from cube vertices)
+(7) :}
+
+[ShaderLoader] Loaded shader text!
+
+Compiling success!
+
+[Axes] Using BasicShader for axes (may have different attribute layout)
+[Axes] Coordinate axes initialized successfully
+[Post] Creating post-process FBO...
+[Post] FBO created successfully (1264x681)
+[Renderer] Post-context initialization complete.
+[Renderer::SelfCheck] ------------------------------
+[Renderer::SelfCheck] GL_VERSION            : 4.6.0 - Build 32.0.101.6737
+[Renderer::SelfCheck] GL_RENDERER           : Intel(R) RaptorLake-S Mobile Graphics Controller
+[Renderer::SelfCheck] GL_VENDOR             : Intel
+[Renderer::SelfCheck] GLSL_VERSION          : 4.60 - Build 32.0.101.6737
+[Renderer::SelfCheck] GL_VERSION_MAJOR/MINOR : 4.6
+[Renderer::SelfCheck] GL_NUM_EXTENSIONS      : 246
+[Renderer::SelfCheck] Minimal pipeline ready : YES, program=3, isProgram=1
+[Renderer::SelfCheck] Minimal VAO/ VBO       : 1 / 1
+[Renderer::SelfCheck] Main shader program    : 4, LoadSuccess=1, glIsProgram=1
+[Renderer::SelfCheck] Uniform locations    : proj=0, view=1, model=2
+[Renderer::SelfCheck] Mesh pointer          : valid
+[Renderer::SelfCheck] Draw framebuffer       : 0
+[Renderer::SelfCheck] Viewport               : 0, 0 -> 1264x681
+[Renderer::SelfCheck] ClearColor             : 0.12, 0.12, 0.12, 1
+[Renderer::SelfCheck] DepthTest/CullFace     : ON / ON
+[OpenGL] Stage=NclglRenderer::PerformRenderSelfCheck code=GL_NO_ERROR
