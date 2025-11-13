@@ -4,6 +4,7 @@
 #include "Mesh.h"
 #include "Camera.h"
 #include "Matrix4.h"
+#include <vector>
 
 // Forward declarations
 class UnitCube;
@@ -28,6 +29,12 @@ enum class GeometryMode {
     TestSphere,
     Cube,
     Count  // Total number of modes
+};
+
+// Season mode enum - controls island appearance in WaterSphere mode
+enum class SeasonMode {
+    Spring = 0,
+    Winter
 };
 
 class NclglRenderer: public OGLRenderer {
@@ -85,6 +92,7 @@ protected:
     Shader* texturedShader;      // Textured shader
     Shader* postProcessShader;   // Post-process shader
     Shader* pbrShader;           // PBR shader (Cook-Torrance)
+    Shader* normalDebugShader;   // Normal visualization shader (debug)
 
     Mesh* mesh;          // Cube mesh
     Mesh* sphereMesh;    // UV Sphere mesh
@@ -207,6 +215,7 @@ protected:
     bool    prevKeyStateF7;
     bool    prevKeyStateF8;
     bool    prevKeyState4;       // Edge-triggered for geometry mode cycling
+    bool    prevKeyState5;       // Edge-triggered for season mode cycling
     float   keyDebounceTimer;
     const float KEY_DEBOUNCE_TIME = 0.2f;  // 200ms debounce
 
@@ -241,4 +250,68 @@ protected:
     void InitWaterSystem();
     void RenderWater();
     void ShutdownWaterSystem();
+
+    // Island System (WaterSphere mode only)
+    SeasonMode season;           // Current season mode
+    const char* GetSeasonModeName() const;  // Helper to get season name
+
+    // Island part structure with local transform
+    struct IslandPart {
+        Mesh*   mesh;
+        Matrix4 localTransform;  // Local position/rotation/scale
+    };
+
+    // Island resources
+    GLuint islandColormapTex;    // Single colormap texture for all island parts
+    bool islandAssetsLoaded;     // Flag to prevent reloading
+
+    // Island submesh storage (parts with transforms)
+    std::vector<IslandPart> islandSpringParts;
+    std::vector<IslandPart> islandWinterParts;
+    std::vector<IslandPart>* currentIslandParts;  // Points to active season's parts
+
+    // Island animation parameters
+    float islandScale;           // Overall scale factor
+    float islandBaseLift;        // Base elevation above sphere surface (ratio * R)
+    float islandSubmergeDepth;   // Depth to submerge into water surface (ratio * R, negative offset)
+    float islandContactTweak;    // Additional world-space offset to fine-tune contact (world units)
+    float islandBobAmp;          // Vertical bobbing amplitude
+    float islandBobHz;           // Vertical bobbing frequency (Hz)
+    float islandTiltDeg;         // Tilt angle amplitude (degrees)
+    float islandTiltHz;          // Tilt frequency (Hz)
+    float islandYawDegPerSec;    // Rotation speed (deg/sec)
+    float islandYawAccumulator;  // Accumulated yaw rotation
+    float islandGlobalTime;      // Time accumulator for island animations
+
+    // Normal visualization
+    bool showNormals;            // Toggle normal visualization (N key)
+
+    // Coordinate axes display
+    bool showAxes;               // Toggle coordinate axes display (0 key)
+
+    // Snow particle system (Winter mode only)
+    struct SnowParticle {
+        Vector3 pos;
+        Vector3 vel;
+        float   life;   // Remaining lifetime in seconds
+    };
+    std::vector<SnowParticle> snowParticles;
+    GLuint snowflakeTex;
+    Shader* snowShader;
+    Mesh* snowQuadMesh;          // Single quad for snow particles
+    bool snowInited;
+
+    // Island methods
+    Mesh* LoadIslandOBJ(const std::string& path);  // Simple OBJ loader for island models
+    void InitIslandAssets();                 // Load colormap and OBJ models once
+    void BuildIslandSceneGraph();            // Rebuild active mesh list based on season
+    void DrawIslandOnWaterSphere(float dt);  // Render island with animation
+    void ShutdownIslandSystem();             // Cleanup island resources
+
+    // Snow system methods
+    void InitSnowSystem();                   // Initialize snow particles and texture
+    void RespawnSnowParticle(SnowParticle& p);  // Reset a single particle to initial state
+    void UpdateSnow(float dt);               // Update all snow particles
+    void RenderSnow();                       // Render all snow particles
+    float RandomFloat(float min, float max); // Helper for random values
 };

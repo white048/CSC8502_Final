@@ -9,6 +9,7 @@
 #include <iostream>
 #include <sstream>
 #include <iomanip>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <cmath>
@@ -55,6 +56,7 @@ NclglRenderer::NclglRenderer(Window& parent)
     , texturedShader(nullptr)
     , postProcessShader(nullptr)
     , pbrShader(nullptr)
+    , normalDebugShader(nullptr)
     , mesh(nullptr)
     , sphereMesh(nullptr)
     , screenQuad(nullptr)
@@ -145,6 +147,7 @@ NclglRenderer::NclglRenderer(Window& parent)
     , prevKeyStateF7(false)
     , prevKeyStateF8(false)
     , prevKeyState4(false)
+    , prevKeyState5(false)
     , keyDebounceTimer(0.0f)
     , currentBoundFBO(0)
     , geomMode(GeometryMode::WaterSphere)  // Default: water sphere as primary model
@@ -152,14 +155,37 @@ NclglRenderer::NclglRenderer(Window& parent)
     , buoyancy(nullptr)
     , showWater(true)
     , waterWireframe(false)
-    , waterDebugFlat(false) {
+    , waterDebugFlat(false)
+    , season(SeasonMode::Spring)  // Default: spring season
+    , islandColormapTex(0)
+    , islandAssetsLoaded(false)
+    , currentIslandParts(nullptr)
+    , islandScale(0.20f)           // ✅ 减小到 1/4，让小岛占水球直径约 1/8
+    , islandBaseLift(0.20f)        // ✅ 进一步降低基础抬升（从0.30→0.20）
+    , islandSubmergeDepth(0.08f)   // ✅ 让岛底轻微插入球体表面
+    , islandContactTweak(0.0f)     // ✅ Will be set to -0.05 * R after initialization
+    , islandBobAmp(0.06f)          // ✅ 6% 半径振幅，非常轻微的起伏
+    , islandBobHz(0.08f)           // ✅ 约 12.5 秒一周期，缓慢悠扬
+    , islandTiltDeg(1.2f)          // ✅ 轻微倾斜（会在DrawIsland分解为X/Z）
+    , islandTiltHz(0.08f)          // ✅ 与bob同步
+    , islandYawDegPerSec(0.5f)     // ✅ 非常慢的自转
+    , islandYawAccumulator(0.0f)
+    , islandGlobalTime(0.0f)
+    , showNormals(false)           // ✅ 默认不显示法线
+    , showAxes(false)              // ✅ 默认不显示坐标轴
+    , snowflakeTex(0)
+    , snowShader(nullptr)
+    , snowQuadMesh(nullptr)
+    , snowInited(false) {
     std::cout << "[STATE] Default geometry mode = WaterSphere\n";
+    std::cout << "[STATE] Default season mode = Spring\n";
 }
 
 NclglRenderer::~NclglRenderer(void) {
     DestroyMinimalTrianglePipeline();
     DestroyCoordinateAxes();
     ShutdownWaterSystem();
+    ShutdownIslandSystem();
 
     // Delete meshes
     delete mesh;
@@ -175,6 +201,7 @@ NclglRenderer::~NclglRenderer(void) {
     delete texturedShader;
     delete postProcessShader;
     delete pbrShader;
+    delete normalDebugShader;
     delete axesShader;
     delete shEquirect2Cube;
     delete shIrradiance;
@@ -799,6 +826,13 @@ void NclglRenderer::LoadAssets() {
     std::cout << "[LoadAssets] PBR shader loaded\n";
     PrintActiveUniforms(pbrShader->GetProgram());
 
+    // Normal debug shader (for Shift+N visualization)
+    normalDebugShader = new Shader("NormalDebugVert.glsl", "NormalDebugFrag.glsl");
+    if (!normalDebugShader->LoadSuccess()) {
+        throw std::runtime_error("Normal debug shader failed to load!");
+    }
+    std::cout << "[LoadAssets] Normal debug shader loaded\n";
+
     // 3) Mesh: use cube with UV and normals + UV Sphere
     mesh = BuildCubeWithMeshFromVectors();
     sphereMesh = BuildUVSphere(32, 64, 1.0f);  // lat=32, lon=64, radius=1
@@ -928,6 +962,11 @@ void NclglRenderer::UpdateScene(float msec) {
     }
     if (buoyancy) {
         buoyancy->Update(deltaTime, waterRenderer ? waterRenderer->GetSettings().time : 0.0f);
+    }
+
+    // Update snow particles in Winter mode (WaterSphere only)
+    if (geomMode == GeometryMode::WaterSphere && season == SeasonMode::Winter) {
+        UpdateSnow(deltaTime);
     }
 }
 
@@ -1248,7 +1287,16 @@ void NclglRenderer::RenderScene() {
                 // Water sphere as primary geometry
                 std::cout << "[RENDER_STAGE] Water (mode=WaterSphere)\n";
                 RenderWater();
-                // Optionally render buoyancy cube here in the future
+
+                // Render floating island on water sphere
+                InitIslandAssets();  // Load once, then no-op
+                DrawIslandOnWaterSphere(0.016f);  // Pass deltaTime in seconds (~60fps)
+
+                // Render snow particles in Winter mode
+                if (season == SeasonMode::Winter) {
+                    InitSnowSystem();  // Initialize once, then no-op
+                    RenderSnow();
+                }
                 break;
 
             case GeometryMode::Helmet:
@@ -1277,8 +1325,10 @@ void NclglRenderer::RenderScene() {
                 break;
         }
 
-        // Render coordinate axes for reference
-        RenderCoordinateAxes();
+        // Render coordinate axes for reference (only if enabled)
+        if (showAxes) {
+            RenderCoordinateAxes();
+        }
     }
     else {
         // Fallback: only if full pipeline NOT ready (emergency failsafe)
@@ -1652,10 +1702,13 @@ void NclglRenderer::UpdateFPSDisplay(float deltaTime) {
 
         if (showFpsInTitle) {
             std::ostringstream titleStream;
-            titleStream << "CSC8502 | geom=" << GetGeometryModeName()
-                       << " | FPS: " << std::fixed << std::setprecision(1) << lastFPS
+            titleStream << "CSC8502 | geom=" << GetGeometryModeName();
+            if (geomMode == GeometryMode::WaterSphere) {
+                titleStream << ", season=" << GetSeasonModeName();
+            }
+            titleStream << " | FPS: " << std::fixed << std::setprecision(1) << lastFPS
                        << " | Frame: " << std::setprecision(2) << (fpsAccumulator / fpsFrameCount) << "ms"
-                       << " | [4]Geom [F1]Wire [F2]Depth [F3]Cull [R]Reset";
+                       << " | [4]Geom [5]Season [F1]Wire [R]Reset";
             window.SetTitle(titleStream.str());
         }
 
@@ -1788,12 +1841,32 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
             keyDebounceTimer = KEY_DEBOUNCE_TIME;
         }
         prevKeyState4 = current4;
+
+        // 5: Toggle Season Mode (edge-triggered, WaterSphere only)
+        bool current5 = kb->KeyDown(KEYBOARD_5);
+        if (current5 && !prevKeyState5) {
+            // Toggle between Spring and Winter
+            season = (season == SeasonMode::Spring) ? SeasonMode::Winter : SeasonMode::Spring;
+            std::cout << "[STATE] season switched to " << GetSeasonModeName() << "\n";
+            // Rebuild island scene graph to use new season's meshes
+            if (geomMode == GeometryMode::WaterSphere && islandAssetsLoaded) {
+                BuildIslandSceneGraph();
+            }
+            keyDebounceTimer = KEY_DEBOUNCE_TIME;
+        }
+        prevKeyState5 = current5;
     }
 
     // R: Reset camera
     if (kb->KeyTriggered(KEYBOARD_R)) {
         ResetCamera();
         std::cout << "[Input] Camera reset to default position" << std::endl;
+    }
+
+    // 0: Toggle coordinate axes display
+    if (kb->KeyTriggered(KEYBOARD_0)) {
+        showAxes = !showAxes;
+        std::cout << "[STATE] showAxes = " << (showAxes ? "ON" : "OFF") << std::endl;
     }
 
     // 1/2/3: Switch shading mode
@@ -1890,9 +1963,17 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
     }
 
     // N: Toggle normal mapping (Shift+N moved to F8)
+    // Shift+N: Toggle normal visualization (debug)
     if (kb->KeyTriggered(KEYBOARD_N)) {
-        useNormalMap = !useNormalMap;
-        std::cout << "[NormalMap] " << (useNormalMap ? "ENABLED" : "DISABLED") << "\n";
+        if (kb->KeyDown(KEYBOARD_SHIFT)) {
+            // Shift+N: Toggle normal visualization
+            showNormals = !showNormals;
+            std::cout << "[STATE] showNormals = " << (showNormals ? "ON" : "OFF") << std::endl;
+        } else {
+            // N only: Toggle normal mapping
+            useNormalMap = !useNormalMap;
+            std::cout << "[NormalMap] " << (useNormalMap ? "ENABLED" : "DISABLED") << "\n";
+        }
     }
 
     // G: Toggle gamma correction
@@ -2984,6 +3065,19 @@ void NclglRenderer::RenderWater() {
     // Render water with IBL maps
     waterRenderer->Render(viewMatrix, projMatrix, camera->GetPosition(),
                          irradianceCube, prefilterCube);
+
+    // ✅ Normal visualization: re-render water sphere with normal debug shader
+    if (showNormals && normalDebugShader && sphereMesh) {
+        glUseProgram(normalDebugShader->GetProgram());
+        glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "viewMatrix"), 1, false, viewMatrix.values);
+        glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "projMatrix"), 1, false, projMatrix.values);
+
+        // Water sphere transform (same as WaterRenderer)
+        Matrix4 waterModel = Matrix4::Scale(Vector3(1.5f, 1.5f, 1.5f));  // Water sphere radius
+        glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "modelMatrix"), 1, false, waterModel.values);
+
+        sphereMesh->Draw();
+    }
 }
 
 void NclglRenderer::ShutdownWaterSystem() {
@@ -3007,4 +3101,728 @@ const char* NclglRenderer::GetGeometryModeName() const {
         case GeometryMode::Cube:        return "Cube";
         default:                        return "Unknown";
     }
+}
+
+// Helper function to get season mode name for display
+const char* NclglRenderer::GetSeasonModeName() const {
+    switch (season) {
+        case SeasonMode::Spring: return "Spring";
+        case SeasonMode::Winter: return "Winter";
+        default:                 return "Unknown";
+    }
+}
+
+// ============================================================================
+// ISLAND SYSTEM IMPLEMENTATION
+// ============================================================================
+
+// Simple OBJ loader for Kenney island models
+Mesh* NclglRenderer::LoadIslandOBJ(const std::string& path) {
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        std::cout << "[ISLAND][ERR] Failed to open OBJ: " << path << std::endl;
+        return nullptr;
+    }
+
+    std::vector<Vector3> positions;
+    std::vector<Vector2> texCoords;
+    std::vector<Vector3> normals;
+    std::vector<unsigned int> indices;
+
+    std::vector<Vector3> tempPos;
+    std::vector<Vector2> tempUV;
+    std::vector<Vector3> tempNorm;
+
+    std::string line;
+    while (std::getline(file, line)) {
+        std::istringstream iss(line);
+        std::string prefix;
+        iss >> prefix;
+
+        if (prefix == "v") {
+            float x, y, z;
+            iss >> x >> y >> z;
+            tempPos.push_back(Vector3(x, y, z));
+        }
+        else if (prefix == "vt") {
+            float u, v;
+            iss >> u >> v;
+            tempUV.push_back(Vector2(u, v));
+        }
+        else if (prefix == "vn") {
+            float nx, ny, nz;
+            iss >> nx >> ny >> nz;
+            tempNorm.push_back(Vector3(nx, ny, nz));
+        }
+        else if (prefix == "f") {
+            unsigned int vertIdx[3], uvIdx[3], normIdx[3];
+            for (int i = 0; i < 3; i++) {
+                std::string vertex;
+                iss >> vertex;
+                std::replace(vertex.begin(), vertex.end(), '/', ' ');
+                std::istringstream viss(vertex);
+                viss >> vertIdx[i];
+                if (viss >> uvIdx[i]) {
+                    viss >> normIdx[i];
+                } else {
+                    uvIdx[i] = normIdx[i] = vertIdx[i];
+                }
+            }
+
+            for (int i = 0; i < 3; i++) {
+                positions.push_back(tempPos[vertIdx[i] - 1]);
+                if (!tempUV.empty() && uvIdx[i] <= tempUV.size()) {
+                    texCoords.push_back(tempUV[uvIdx[i] - 1]);
+                } else {
+                    texCoords.push_back(Vector2(0.5f, 0.5f));
+                }
+                if (!tempNorm.empty() && normIdx[i] <= tempNorm.size()) {
+                    normals.push_back(tempNorm[normIdx[i] - 1]);
+                } else {
+                    normals.push_back(Vector3(0, 1, 0));
+                }
+                indices.push_back((unsigned int)positions.size() - 1);
+            }
+        }
+    }
+    file.close();
+
+    if (positions.empty()) {
+        std::cout << "[ISLAND][ERR] No geometry in OBJ: " << path << std::endl;
+        return nullptr;
+    }
+
+    std::vector<Vector4> colours(positions.size(), Vector4(1, 1, 1, 1));
+    std::vector<Vector4> tangents(positions.size(), Vector4(1, 0, 0, 1));
+    std::vector<Vector4> skinWeights;
+    std::vector<Vector4i> skinIndices;
+    std::vector<Mesh::SubMesh> submeshes;
+    submeshes.push_back({0, (int)indices.size(), 0});
+
+    // Diagnostic: UV data verification
+    std::cout << "[ISLAND][OK] loaded OBJ: " << path
+              << " vtx=" << positions.size()
+              << " idx=" << indices.size()
+              << " UVs=" << texCoords.size() << std::endl;
+
+    if (!texCoords.empty()) {
+        std::cout << "[ISLAND][UV] First UV: (" << texCoords[0].x << ", " << texCoords[0].y << ")" << std::endl;
+        std::cout << "[ISLAND][UV] Last UV: (" << texCoords.back().x << ", " << texCoords.back().y << ")" << std::endl;
+    } else {
+        std::cout << "[ISLAND][WARN] No UV coordinates in OBJ file!" << std::endl;
+    }
+
+    return Mesh::MeshFromVectors(positions, colours, texCoords, normals, tangents,
+                                  skinWeights, skinIndices, indices, submeshes);
+}
+
+void NclglRenderer::InitIslandAssets() {
+    if (islandAssetsLoaded) {
+        return;  // Already loaded
+    }
+
+    std::cout << "=== [ISLAND] Initializing Island Assets ===" << std::endl;
+
+    // Load colormap texture
+    std::cout << "[ISLAND][TEX] Loading colormap: assets/textures/island/colormap.png" << std::endl;
+    const std::string colormapPath = "assets/textures/island/colormap.png";
+    int width, height, channels;
+    stbi_set_flip_vertically_on_load(true);
+    unsigned char* data = stbi_load(colormapPath.c_str(), &width, &height, &channels, 4);
+
+    if (data) {
+        glGenTextures(1, &islandColormapTex);
+        glBindTexture(GL_TEXTURE_2D, islandColormapTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        stbi_image_free(data);
+        std::cout << "[ISLAND][TEX][OK] Loaded colormap: " << width << "x" << height << std::endl;
+    } else {
+        std::cerr << "[ISLAND][TEX][ERR] Failed to load colormap: " << stbi_failure_reason() << std::endl;
+    }
+    std::cout << "[ISLAND][TEX] colormap tex ID = " << islandColormapTex << std::endl;
+
+    if (islandColormapTex == 0) {
+        std::cout << "[ISLAND][ERR] colormap texture ID is 0!" << std::endl;
+    }
+
+    // Load Spring OBJ models
+    std::cout << "[ISLAND] Loading spring OBJ models..." << std::endl;
+    Mesh* springBlockLarge = LoadIslandOBJ("assets/models/island/spring/block-grass-large.obj");
+    Mesh* springBlockLow = LoadIslandOBJ("assets/models/island/spring/block-grass-low.obj");
+    Mesh* springOverhangEdge = LoadIslandOBJ("assets/models/island/spring/block-grass-overhang-edge.obj");
+    Mesh* springOverhangCorner = LoadIslandOBJ("assets/models/island/spring/block-grass-overhang-corner.obj");
+    Mesh* springTree = LoadIslandOBJ("assets/models/island/spring/tree.obj");
+    Mesh* springTreePine = LoadIslandOBJ("assets/models/island/spring/tree-pine.obj");
+    Mesh* springFlowers = LoadIslandOBJ("assets/models/island/spring/flowers.obj");
+    Mesh* springRocks = LoadIslandOBJ("assets/models/island/spring/rocks.obj");
+    Mesh* springLadder = LoadIslandOBJ("assets/models/island/spring/ladder.obj");
+    Mesh* springCrate = LoadIslandOBJ("assets/models/island/spring/crate.obj");
+    Mesh* springFlag = LoadIslandOBJ("assets/models/island/spring/flag.obj");
+
+    // Load Winter OBJ models
+    std::cout << "[ISLAND] Loading winter OBJ models..." << std::endl;
+    Mesh* winterBlockLarge = LoadIslandOBJ("assets/models/island/winter/block-snow-large.obj");
+    Mesh* winterBlockLow = LoadIslandOBJ("assets/models/island/winter/block-snow-low.obj");
+    Mesh* winterOverhangEdge = LoadIslandOBJ("assets/models/island/winter/block-snow-overhang-edge.obj");
+    Mesh* winterOverhangCorner = LoadIslandOBJ("assets/models/island/winter/block-snow-overhang-corner.obj");
+    Mesh* winterTreeSnow = LoadIslandOBJ("assets/models/island/winter/tree-snow.obj");
+    Mesh* winterTreePineSnow = LoadIslandOBJ("assets/models/island/winter/tree-pine-snow.obj");
+    Mesh* winterRocks = LoadIslandOBJ("assets/models/island/winter/rocks.obj");
+    Mesh* winterLadder = LoadIslandOBJ("assets/models/island/winter/ladder.obj");
+    Mesh* winterCrate = LoadIslandOBJ("assets/models/island/winter/crate.obj");
+    Mesh* winterFlag = LoadIslandOBJ("assets/models/island/winter/flag.obj");
+
+    // Build Spring scene with local transforms (Kenney-style layered island)
+    std::cout << "[ISLAND] Building spring scene graph..." << std::endl;
+    if (springBlockLarge) {
+        islandSpringParts.push_back({springBlockLarge,
+            Matrix4::Translation(Vector3(0, 0, 0)) * Matrix4::Scale(Vector3(1.2f, 1.0f, 1.2f))});
+    }
+    if (springBlockLow) {
+        islandSpringParts.push_back({springBlockLow,
+            Matrix4::Translation(Vector3(1.2f, -0.4f, 0.0f))});
+    }
+    if (springOverhangEdge) {
+        islandSpringParts.push_back({springOverhangEdge,
+            Matrix4::Translation(Vector3(0, -0.8f, 1.0f))});
+    }
+    if (springOverhangCorner) {
+        islandSpringParts.push_back({springOverhangCorner,
+            Matrix4::Translation(Vector3(0, -0.8f, -1.0f))});
+    }
+    if (springRocks) {
+        islandSpringParts.push_back({springRocks,
+            Matrix4::Translation(Vector3(-1.0f, -0.2f, 0.7f))});
+    }
+    if (springTree) {
+        islandSpringParts.push_back({springTree,
+            Matrix4::Translation(Vector3(-0.9f, 0.6f, -0.7f))});
+    }
+    if (springTreePine) {
+        islandSpringParts.push_back({springTreePine,
+            Matrix4::Translation(Vector3(0.9f, 0.6f, 0.7f))});
+    }
+    if (springFlowers) {
+        islandSpringParts.push_back({springFlowers,
+            Matrix4::Translation(Vector3(0, 0.5f, 0.6f))});
+    }
+    if (springLadder) {
+        islandSpringParts.push_back({springLadder,
+            Matrix4::Translation(Vector3(1.0f, -0.2f, 0.0f)) *
+            Matrix4::Rotation(15.0f * 3.14159f / 180.0f, Vector3(0, 0, 1))});
+    }
+    if (springCrate) {
+        islandSpringParts.push_back({springCrate,
+            Matrix4::Translation(Vector3(0.7f, 0.6f, -0.5f))});
+    }
+    if (springFlag) {
+        islandSpringParts.push_back({springFlag,
+            Matrix4::Translation(Vector3(0.8f, 0.8f, -0.6f))});
+    }
+
+    // Build Winter scene with local transforms
+    std::cout << "[ISLAND] Building winter scene graph..." << std::endl;
+    if (winterBlockLarge) {
+        islandWinterParts.push_back({winterBlockLarge,
+            Matrix4::Translation(Vector3(0, 0, 0)) * Matrix4::Scale(Vector3(1.2f, 1.0f, 1.2f))});
+    }
+    if (winterBlockLow) {
+        islandWinterParts.push_back({winterBlockLow,
+            Matrix4::Translation(Vector3(1.2f, -0.4f, 0.0f))});
+    }
+    if (winterOverhangEdge) {
+        islandWinterParts.push_back({winterOverhangEdge,
+            Matrix4::Translation(Vector3(0, -0.8f, 1.0f))});
+    }
+    if (winterOverhangCorner) {
+        islandWinterParts.push_back({winterOverhangCorner,
+            Matrix4::Translation(Vector3(0, -0.8f, -1.0f))});
+    }
+    if (winterRocks) {
+        islandWinterParts.push_back({winterRocks,
+            Matrix4::Translation(Vector3(-1.0f, -0.2f, 0.7f))});
+    }
+    if (winterTreeSnow) {
+        islandWinterParts.push_back({winterTreeSnow,
+            Matrix4::Translation(Vector3(-0.9f, 0.6f, -0.7f))});
+    }
+    if (winterTreePineSnow) {
+        islandWinterParts.push_back({winterTreePineSnow,
+            Matrix4::Translation(Vector3(0.9f, 0.6f, 0.7f))});
+    }
+    if (winterLadder) {
+        islandWinterParts.push_back({winterLadder,
+            Matrix4::Translation(Vector3(1.0f, -0.2f, 0.0f)) *
+            Matrix4::Rotation(15.0f * 3.14159f / 180.0f, Vector3(0, 0, 1))});
+    }
+    if (winterCrate) {
+        islandWinterParts.push_back({winterCrate,
+            Matrix4::Translation(Vector3(0.7f, 0.6f, -0.5f))});
+    }
+    if (winterFlag) {
+        islandWinterParts.push_back({winterFlag,
+            Matrix4::Translation(Vector3(0.8f, 0.8f, -0.6f))});
+    }
+
+    std::cout << "[ISLAND] spring count = " << islandSpringParts.size() << std::endl;
+    std::cout << "[ISLAND] winter count = " << islandWinterParts.size() << std::endl;
+
+    islandAssetsLoaded = true;
+    std::cout << "=== [ISLAND] Island Assets Init Complete ===" << std::endl;
+
+    BuildIslandSceneGraph();
+}
+
+void NclglRenderer::BuildIslandSceneGraph() {
+    std::cout << "[ISLAND] Building scene graph for season: " << GetSeasonModeName() << "\n";
+
+    // Point to the active season's parts list
+    if (season == SeasonMode::Spring) {
+        currentIslandParts = &islandSpringParts;
+    } else {
+        currentIslandParts = &islandWinterParts;
+    }
+
+    std::cout << "[ISLAND] Active parts: " << currentIslandParts->size() << "\n";
+}
+
+void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
+    static bool firstRun = true;
+    static float diagTimer = 0.0f;
+    diagTimer += dt;
+
+    if (!islandAssetsLoaded || !currentIslandParts || currentIslandParts->empty()) {
+        if (firstRun) {
+            std::cout << "[ERR] DrawIslandOnWaterSphere: assets not loaded or parts empty!" << std::endl;
+            firstRun = false;
+        }
+        return;
+    }
+
+    // Update island animation time
+    islandGlobalTime += dt;
+
+    // Calculate island position and animation
+    const float t = islandGlobalTime;
+    const float R = 1.5f;  // Water sphere radius
+    const float pi = 3.14159265359f;
+
+    // ✅ Initialize contact tweak on first run
+    if (firstRun && islandContactTweak == 0.0f) {
+        islandContactTweak = -0.05f * R;  // Additional downward offset to eliminate gap
+    }
+
+    // ✅ 垂直起伏：现在是 6% 半径，非常轻微
+    const float bobOffset = islandBobAmp * R * sinf(2.0f * pi * islandBobHz * t);
+
+    // ✅ 沉入水面的偏移（负值，向下压）
+    const float submergeOffset = -islandSubmergeDepth * R;
+
+    // ✅ 最终高度：水球顶部 + baseLift*半径 + 起伏偏移 + 沉入偏移 + 微调偏移
+    const float y = R + islandBaseLift * R + bobOffset + submergeOffset + islandContactTweak;
+    Vector3 islandPos = Vector3(0, y, 0);
+
+    if (firstRun || diagTimer >= 2.0f) {
+        std::cout << "=== [ISLAND][CONTACT] Island-Water Contact ===" << std::endl;
+        std::cout << "[ISLAND][CONTACT] R=" << R << " (water surface top)"
+                  << " | y=" << y << " (island center)"
+                  << "\n[ISLAND][CONTACT] baseLift=" << islandBaseLift << " (*R=" << (islandBaseLift * R) << ")"
+                  << " | submerge=" << islandSubmergeDepth << " (*R=" << submergeOffset << ")"
+                  << " | contactTweak=" << islandContactTweak
+                  << " | bob=" << bobOffset
+                  << " | scale=" << islandScale << std::endl;
+
+        float penetration = R - y;
+        if (penetration > 0) {
+            std::cout << "[ISLAND][CONTACT] ✅ Island penetrates water surface by " << penetration << " units (GOOD - looks floating)" << std::endl;
+        } else {
+            std::cout << "[ISLAND][CONTACT] ⚠ Island is " << (-penetration) << " units above water (gap visible)" << std::endl;
+        }
+    }
+
+    // ✅ 倾斜角度：分解为 X 和 Z 方向，使用不同的振幅
+    const float tiltDegX = 1.2f;  // X轴倾斜幅度（前后晃）
+    const float tiltDegZ = 0.8f;  // Z轴倾斜幅度（左右晃）
+    float tiltX = (tiltDegX * pi / 180.0f) * sinf(2.0f * pi * islandTiltHz * t);
+    float tiltZ = (tiltDegZ * pi / 180.0f) * cosf(2.0f * pi * islandTiltHz * t + 1.3f);
+
+    // ✅ 慢速自转
+    islandYawAccumulator += islandYawDegPerSec * dt;
+    float yaw = islandYawAccumulator * pi / 180.0f;
+
+    // ✅ 正确的矩阵顺序：T * R * S
+    // 1. Scale: 先缩放（围绕原点）
+    Matrix4 S = Matrix4::Scale(Vector3(islandScale, islandScale, islandScale));
+
+    // 2. Rotate: 旋转（围绕原点）
+    Matrix4 R_mat =
+        Matrix4::Rotation(yaw,   Vector3(0, 1, 0)) *  // Y轴自转
+        Matrix4::Rotation(tiltX, Vector3(1, 0, 0)) *  // X轴倾斜
+        Matrix4::Rotation(tiltZ, Vector3(0, 0, 1));   // Z轴倾斜
+
+    // 3. Translate: 最后平移到水球顶部
+    Matrix4 T = Matrix4::Translation(islandPos);
+
+    // ✅ 最终矩阵：先缩放，再旋转，最后平移
+    Matrix4 islandRoot = T * R_mat * S;
+
+    // Shader setup
+    if (!shader) {
+        if (firstRun) std::cout << "[ERR] shader is nullptr!" << std::endl;
+        return;
+    }
+
+    glUseProgram(shader->GetProgram());
+
+    if (firstRun || diagTimer >= 2.0f) {
+        GLint prog = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
+        std::cout << "[ISLAND][SHADER] active program = " << prog << std::endl;
+
+        GLint locDiffuse = glGetUniformLocation(shader->GetProgram(), "diffuseTex");
+        std::cout << "[ISLAND][SHADER] diffuseTex location = " << locDiffuse << std::endl;
+        if (locDiffuse < 0) {
+            std::cout << "[ISLAND][ERR][SHADER] diffuseTex not found!" << std::endl;
+        }
+
+        GLint locModel = glGetUniformLocation(shader->GetProgram(), "modelMatrix");
+        std::cout << "[ISLAND][SHADER] modelMatrix location = " << locModel << std::endl;
+        if (locModel < 0) {
+            std::cout << "[ISLAND][ERR][SHADER] modelMatrix not found!" << std::endl;
+        }
+
+        // Check texture binding state
+        GLint boundTex = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &boundTex);
+        std::cout << "[ISLAND][TEX] islandColormapTex ID = " << islandColormapTex << std::endl;
+        std::cout << "[ISLAND][TEX] Currently bound texture ID = " << boundTex << std::endl;
+    }
+
+    // Bind colormap texture
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, islandColormapTex);
+
+    // Set uniform and verify
+    GLint diffuseLocation = glGetUniformLocation(shader->GetProgram(), "diffuseTex");
+    if (diffuseLocation >= 0) {
+        glUniform1i(diffuseLocation, 0);
+
+        // Verify uniform was set correctly
+        if (firstRun || diagTimer >= 2.0f) {
+            GLint uniformValue = -1;
+            glGetUniformiv(shader->GetProgram(), diffuseLocation, &uniformValue);
+            std::cout << "[ISLAND][UNIFORM] diffuseTex set to texture unit " << uniformValue << std::endl;
+        }
+    } else {
+        std::cout << "[ISLAND][ERR] Cannot set diffuseTex uniform - location is -1!" << std::endl;
+    }
+
+    // Set view and projection matrices (same for all parts)
+    glUniformMatrix4fv(glGetUniformLocation(shader->GetProgram(), "viewMatrix"), 1, false, viewMatrix.values);
+    glUniformMatrix4fv(glGetUniformLocation(shader->GetProgram(), "projMatrix"), 1, false, projMatrix.values);
+
+    if (firstRun || diagTimer >= 2.0f) {
+        GLboolean cull;
+        glGetBooleanv(GL_CULL_FACE, &cull);
+        std::cout << "[ISLAND] CULL_FACE = " << (cull ? "ON" : "OFF") << std::endl;
+
+        GLboolean depth;
+        glGetBooleanv(GL_DEPTH_TEST, &depth);
+        std::cout << "[ISLAND] DEPTH_TEST = " << (depth ? "ON" : "OFF") << std::endl;
+    }
+
+    glDisable(GL_CULL_FACE);
+
+    // Draw all island parts with their local transforms
+    int drawnCount = 0;
+    for (const IslandPart& part : *currentIslandParts) {
+        if (part.mesh) {
+            Matrix4 model = islandRoot * part.localTransform;
+            glUniformMatrix4fv(glGetUniformLocation(shader->GetProgram(), "modelMatrix"), 1, false, model.values);
+            part.mesh->Draw();
+            drawnCount++;
+        }
+    }
+
+    // ✅ Normal visualization: re-render island parts with normal debug shader
+    if (showNormals && normalDebugShader) {
+        glUseProgram(normalDebugShader->GetProgram());
+        glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "viewMatrix"), 1, false, viewMatrix.values);
+        glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "projMatrix"), 1, false, projMatrix.values);
+
+        // Re-draw all island parts with normal colors
+        for (const IslandPart& part : *currentIslandParts) {
+            if (part.mesh) {
+                Matrix4 model = islandRoot * part.localTransform;
+                glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "modelMatrix"), 1, false, model.values);
+                part.mesh->Draw();
+            }
+        }
+    }
+
+    // Check for OpenGL errors
+    GLenum err = glGetError();
+    if (err != GL_NO_ERROR) {
+        std::cout << "[ERR][GL] OpenGL error code = " << err << std::endl;
+    }
+
+    // Re-enable culling
+    glEnable(GL_CULL_FACE);
+
+    if (firstRun || diagTimer >= 2.0f) {
+        std::cout << "[RENDER_STAGE] island: drew " << drawnCount
+                  << " parts, season=" << GetSeasonModeName() << std::endl;
+        std::cout << "====================================" << std::endl;
+        diagTimer = 0.0f;
+        firstRun = false;
+    }
+}
+
+void NclglRenderer::ShutdownIslandSystem() {
+    std::cout << "[ISLAND] Shutting down island system...\n";
+
+    // Delete colormap texture
+    if (islandColormapTex) {
+        glDeleteTextures(1, &islandColormapTex);
+        islandColormapTex = 0;
+    }
+
+    // Delete spring part meshes
+    for (IslandPart& part : islandSpringParts) {
+        delete part.mesh;
+    }
+    islandSpringParts.clear();
+
+    // Delete winter part meshes
+    for (IslandPart& part : islandWinterParts) {
+        delete part.mesh;
+    }
+    islandWinterParts.clear();
+
+    currentIslandParts = nullptr;
+    islandAssetsLoaded = false;
+
+    std::cout << "[ISLAND] Shutdown complete\n";
+}
+
+// ============================================================================
+// SNOW PARTICLE SYSTEM (Winter mode only)
+// ============================================================================
+
+float NclglRenderer::RandomFloat(float min, float max) {
+    return min + static_cast<float>(rand()) / (static_cast<float>(RAND_MAX / (max - min)));
+}
+
+void NclglRenderer::RespawnSnowParticle(SnowParticle& p) {
+    // Get water sphere radius
+    const float R = 1.5f;
+
+    // Spawn in a volume around the camera/water sphere
+    float range = 12.0f;    // XZ range
+    float height = 8.0f;    // Initial height above water sphere
+
+    p.pos = Vector3(
+        RandomFloat(-range, range),
+        R + height + RandomFloat(0.0f, 3.0f),
+        RandomFloat(-range, range)
+    );
+
+    // Downward velocity with slight horizontal wind
+    p.vel = Vector3(
+        RandomFloat(-0.3f, 0.3f),        // Light horizontal wind (X)
+        -RandomFloat(0.8f, 1.4f),        // Downward speed
+        RandomFloat(-0.3f, 0.3f)         // Light horizontal wind (Z)
+    );
+
+    // Lifetime: 6-12 seconds
+    p.life = RandomFloat(6.0f, 12.0f);
+}
+
+void NclglRenderer::InitSnowSystem() {
+    if (snowInited) return;
+
+    std::cout << "[SNOW] Initializing snow particle system...\n";
+
+    // Load snowflake texture using stbi
+    int width, height, channels;
+    stbi_set_flip_vertically_on_load(true);
+    unsigned char* data = stbi_load("assets/textures/particles/snowflake.png",
+                                    &width, &height, &channels, 4);  // Force RGBA
+
+    if (!data) {
+        std::cerr << "[SNOW][ERR] Failed to load snowflake texture: "
+                  << stbi_failure_reason() << "\n";
+        return;
+    }
+
+    std::cout << "[SNOW] Loaded snowflake texture (" << width << "x" << height
+              << ", " << channels << " channels)\n";
+
+    // Create OpenGL texture
+    glGenTextures(1, &snowflakeTex);
+    glBindTexture(GL_TEXTURE_2D, snowflakeTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, data);
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    // Set texture parameters
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    stbi_image_free(data);
+
+    std::cout << "[SNOW] Created OpenGL texture: " << snowflakeTex << "\n";
+
+    // Load snow shader
+    snowShader = new Shader("assets/shaders/SnowParticleVert.glsl",
+                            "assets/shaders/SnowParticleFrag.glsl");
+
+    if (!snowShader || !snowShader->LoadSuccess()) {
+        std::cerr << "[SNOW][ERR] Failed to load snow shader\n";
+        return;
+    }
+
+    std::cout << "[SNOW] Loaded snow shader\n";
+
+    // Create a simple quad mesh for particles
+    // Vertices: position (x, y, z) + color (r, g, b, a) + texcoord (u, v)
+    std::vector<Vector3> positions = {
+        Vector3(-0.5f, -0.5f, 0.0f),  // Bottom-left
+        Vector3( 0.5f, -0.5f, 0.0f),  // Bottom-right
+        Vector3( 0.5f,  0.5f, 0.0f),  // Top-right
+        Vector3(-0.5f,  0.5f, 0.0f)   // Top-left
+    };
+
+    std::vector<Vector4> colors = {
+        Vector4(1.0f, 1.0f, 1.0f, 1.0f),  // White
+        Vector4(1.0f, 1.0f, 1.0f, 1.0f),
+        Vector4(1.0f, 1.0f, 1.0f, 1.0f),
+        Vector4(1.0f, 1.0f, 1.0f, 1.0f)
+    };
+
+    std::vector<Vector2> texCoords = {
+        Vector2(0.0f, 0.0f),  // Bottom-left
+        Vector2(1.0f, 0.0f),  // Bottom-right
+        Vector2(1.0f, 1.0f),  // Top-right
+        Vector2(0.0f, 1.0f)   // Top-left
+    };
+
+    std::vector<Vector3> normals = {
+        Vector3(0.0f, 0.0f, 1.0f),  // Forward
+        Vector3(0.0f, 0.0f, 1.0f),
+        Vector3(0.0f, 0.0f, 1.0f),
+        Vector3(0.0f, 0.0f, 1.0f)
+    };
+
+    std::vector<Vector4> tangents = {
+        Vector4(1.0f, 0.0f, 0.0f, 1.0f),  // Right
+        Vector4(1.0f, 0.0f, 0.0f, 1.0f),
+        Vector4(1.0f, 0.0f, 0.0f, 1.0f),
+        Vector4(1.0f, 0.0f, 0.0f, 1.0f)
+    };
+
+    std::vector<Vector4> skinWeights = {
+        Vector4(0.0f, 0.0f, 0.0f, 0.0f),
+        Vector4(0.0f, 0.0f, 0.0f, 0.0f),
+        Vector4(0.0f, 0.0f, 0.0f, 0.0f),
+        Vector4(0.0f, 0.0f, 0.0f, 0.0f)
+    };
+
+    std::vector<Vector4i> skinIndices(4);  // Default constructor creates (0,0,0,0)
+
+    std::vector<unsigned int> indices = {
+        0, 1, 2,  // First triangle
+        2, 3, 0   // Second triangle
+    };
+
+    std::vector<Mesh::SubMesh> submeshes;
+    Mesh::SubMesh sm;
+    sm.start = 0;
+    sm.count = 6;  // 2 triangles * 3 vertices
+    sm.base = 0;
+    submeshes.push_back(sm);
+
+    snowQuadMesh = Mesh::MeshFromVectors(positions, colors, texCoords, normals, tangents,
+                                         skinWeights, skinIndices, indices, submeshes);
+
+    std::cout << "[SNOW] Created quad mesh\n";
+
+    // Initialize particles
+    const int kSnowCount = 200;
+    snowParticles.resize(kSnowCount);
+    for (auto& p : snowParticles) {
+        RespawnSnowParticle(p);
+    }
+
+    snowInited = true;
+    std::cout << "[SNOW] Initialization complete: " << kSnowCount << " particles\n";
+}
+
+void NclglRenderer::UpdateSnow(float dt) {
+    if (!snowInited) return;
+
+    for (auto& p : snowParticles) {
+        // Update lifetime
+        p.life -= dt;
+
+        // Respawn if dead or below ground
+        if (p.life <= 0.0f || p.pos.y < 0.0f) {
+            RespawnSnowParticle(p);
+            continue;
+        }
+
+        // Update position
+        p.pos += p.vel * dt;
+    }
+}
+
+void NclglRenderer::RenderSnow() {
+    if (!snowInited || snowParticles.empty() || !snowShader || !snowflakeTex || !snowQuadMesh) {
+        return;
+    }
+
+    // Enable blending for transparent snowflakes
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);  // Don't write to depth buffer
+
+    // Bind shader
+    glUseProgram(snowShader->GetProgram());
+
+    // Set matrices
+    GLint locView = glGetUniformLocation(snowShader->GetProgram(), "viewMatrix");
+    GLint locProj = glGetUniformLocation(snowShader->GetProgram(), "projMatrix");
+    GLint locSize = glGetUniformLocation(snowShader->GetProgram(), "snowSize");
+    GLint locPos  = glGetUniformLocation(snowShader->GetProgram(), "particlePos");
+    GLint locTex  = glGetUniformLocation(snowShader->GetProgram(), "snowTex");
+
+    if (locView >= 0) glUniformMatrix4fv(locView, 1, GL_FALSE, (float*)&viewMatrix);
+    if (locProj >= 0) glUniformMatrix4fv(locProj, 1, GL_FALSE, (float*)&projMatrix);
+    if (locSize >= 0) glUniform1f(locSize, 0.3f);  // Snowflake size
+
+    // Bind texture
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, snowflakeTex);
+    if (locTex >= 0) glUniform1i(locTex, 0);
+
+    // Render each particle
+    for (const auto& p : snowParticles) {
+        if (locPos >= 0) {
+            glUniform3f(locPos, p.pos.x, p.pos.y, p.pos.z);
+        }
+        snowQuadMesh->Draw();
+    }
+
+    // Restore state
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glUseProgram(0);
 }
