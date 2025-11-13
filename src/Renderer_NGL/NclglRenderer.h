@@ -250,6 +250,7 @@ protected:
     bool showWater;              // Toggle water rendering
     bool waterWireframe;         // Water wireframe mode (H key)
     bool waterDebugFlat;         // Water flat shading debug (J key)
+    bool waterSphereNoCull;      // [STAGE-I] Disable culling for water sphere (F10)
     void InitWaterSystem();
     void RenderWater();
     void ShutdownWaterSystem();
@@ -301,10 +302,16 @@ protected:
     std::vector<SnowParticle> snowParticles;
     GLuint snowflakeTex;
     Shader* snowShader;
+    Shader* snowDebugShader;     // Stage G: ultra-simple snow debug shader
+    Shader* snowParticleShader;  // [STAGE-I] Real snow particle point sprite shader
     Mesh* snowQuadMesh;          // Single quad for snow particles
+    GLuint snowVAO;              // [STAGE-I] VAO for snow particle positions
+    GLuint snowVBO;              // [STAGE-I] VBO for snow particle positions
     bool snowInited;
     bool debugSnowOnlyMode;      // DEBUG: Only render snow, freeze camera
     bool debugFreezeIslandBob;   // DEBUG: Disable island bobbing for camera testing
+    bool showSnowDebugQuad;      // [STAGE-I] Show magenta debug quad (F9)
+    static const int SNOW_COUNT = 600; // [STAGE-I] Number of snow particles
 
     // Island methods
     Mesh* LoadIslandOBJ(const std::string& path);  // Simple OBJ loader for island models
@@ -317,6 +324,7 @@ protected:
     void InitSnowSystem();                   // Initialize snow particles and texture
     void RespawnSnowParticle(SnowParticle& p);  // Reset a single particle to initial state
     void UpdateSnow(float dt);               // Update all snow particles
-    void RenderSnow();                       // Render all snow particles
+    void RenderSnow();                       // Render magenta debug quad (F9 toggle)
+    void DrawWinterSnow();                   // [STAGE-I] Draw real falling snow particles
     float RandomFloat(float min, float max); // Helper for random values
 };

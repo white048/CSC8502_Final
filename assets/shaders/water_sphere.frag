@@ -77,6 +77,8 @@ float distancePointToRay(vec3 sphereCenter, vec3 rayOrigin, vec3 rayDir) {
 }
 
 vec3 calculateRefraction(vec3 N, vec3 V, float radius) {
+    // [STAGE-H] WaterSphere: use symmetric normal sampling for consistent underwater color
+
     // Calculate approximate thickness using distance from center to view ray
     vec3 sphereCenter = vec3(0.0, 0.0, 0.0);  // Sphere is at origin in world space
     float d = distancePointToRay(sphereCenter, cameraPos, -V);
@@ -90,11 +92,13 @@ vec3 calculateRefraction(vec3 N, vec3 V, float radius) {
     }
     thickness = clamp(thickness, 0.0, 2.0 * radius);
 
-    // Beer-Lambert attenuation
-    vec3 atten = exp(-uAbsorbCoeff * thickness);
+    // Beer-Lambert attenuation - reduce absorption for more uniform color
+    vec3 atten = exp(-uAbsorbCoeff * thickness * 0.5);  // Reduced absorption
 
-    // Sample irradiance for underwater light
-    vec3 irradiance = texture(uIrradiance, N).rgb;
+    // [STAGE-H] Use upward-biased normal for irradiance to avoid dark bottom hemisphere
+    // This ensures consistent bright underwater color regardless of sphere rotation
+    vec3 sampleNormal = vec3(N.x, abs(N.y), N.z);  // Make Y always positive
+    vec3 irradiance = texture(uIrradiance, sampleNormal).rgb;
 
     // Mix deep color with irradiance, apply attenuation
     vec3 underwaterColor = mix(uDeepColor, irradiance, 0.5);

@@ -25,7 +25,8 @@
       "Bash(taskkill:*)",
       "Bash(del nul 2)",
       "Bash(timeout /t 2)",
-      "Bash(del E:CppStudyCSC8502_Finalstage_f_test.txt 2)"
+      "Bash(del E:CppStudyCSC8502_Finalstage_f_test.txt 2)",
+      "Bash(./CSC8502_Final.exe)"
     ],
     "deny": [],
     "ask": []

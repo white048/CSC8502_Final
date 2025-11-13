@@ -159,6 +159,7 @@ NclglRenderer::NclglRenderer(Window& parent)
     , showWater(true)
     , waterWireframe(false)
     , waterDebugFlat(false)
+    , waterSphereNoCull(true)    // [STAGE-I] default: no culling for water sphere
     , season(SeasonMode::Spring)  // Default: spring season
     , islandColormapTex(0)
     , islandAssetsLoaded(false)
@@ -178,10 +179,15 @@ NclglRenderer::NclglRenderer(Window& parent)
     , showAxes(false)              // ✅ 默认不显示坐标轴
     , snowflakeTex(0)
     , snowShader(nullptr)
+    , snowDebugShader(nullptr)
+    , snowParticleShader(nullptr)    // [STAGE-I]
     , snowQuadMesh(nullptr)
+    , snowVAO(0)                     // [STAGE-I]
+    , snowVBO(0)                     // [STAGE-I]
     , snowInited(false)
     , debugSnowOnlyMode(false)     // DEBUG: Off by default, toggle with F9
     , debugFreezeIslandBob(false)  // DEBUG: Will enable later for camera testing
+    , showSnowDebugQuad(false)     // [STAGE-I] Hide magenta debug quad by default
 {
     std::cout << "[STATE] Default geometry mode = WaterSphere\n";
     std::cout << "[STATE] Default season mode = Spring\n";
@@ -799,7 +805,7 @@ void NclglRenderer::LoadAssets() {
     std::cout << "Camera Controls (Unity Free Fly Style):\n";
     std::cout << "========================================\n";
     std::cout << "  WASD        - Move forward/left/backward/right\n";
-    std::cout << "  Space       - Move up\n";
+    std::cout << "  X           - Move up\n";       // [STAGE-H] Changed from Space to X
     std::cout << "  C           - Move down\n";
     std::cout << "  Shift       - Move faster (12 units/s)\n";
     std::cout << "  Ctrl        - Move slower (2 units/s)\n";
@@ -1367,7 +1373,8 @@ void NclglRenderer::RenderScene() {
                 // Render snow particles in Winter mode
                 if (season == SeasonMode::Winter) {
                     InitSnowSystem();  // Initialize once, then no-op
-                    RenderSnow();
+                    RenderSnow();      // Magenta debug quad (F9 toggle)
+                    DrawWinterSnow();  // [STAGE-I] Real falling snow particles
                 }
                 break;
 
@@ -1906,15 +1913,23 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
         }
         prevKeyStateF8 = currentF8;
 
-        // F9: Toggle Snow Debug Mode (edge-triggered) - DISABLED FOR STAGE D
+        // [STAGE-I] F9: Toggle magenta snow debug quad
         bool currentF9 = kb->KeyDown(KEYBOARD_F9);
         if (currentF9 && !prevKeyStateF9) {
-            debugSnowOnlyMode = !debugSnowOnlyMode;
-            debugSnowOnlyMode = false;  // STAGE D: Force always false
-            std::cout << "[KEY] F9 pressed but debugSnowOnlyMode forced to FALSE for Stage D\n";
+            showSnowDebugQuad = !showSnowDebugQuad;
+            std::cout << "[SNOW] showSnowDebugQuad = "
+                      << (showSnowDebugQuad ? "ON" : "OFF") << std::endl;
             keyDebounceTimer = KEY_DEBOUNCE_TIME;
         }
         prevKeyStateF9 = currentF9;
+
+        // [STAGE-I] F10: Toggle water sphere no-cull mode
+        if (kb->KeyTriggered(KEYBOARD_F10)) {
+            waterSphereNoCull = !waterSphereNoCull;
+            std::cout << "[WATER] waterSphereNoCull = "
+                      << (waterSphereNoCull ? "ON (no culling)" : "OFF (use global culling)")
+                      << std::endl;
+        }
 
         // 4: Cycle Geometry Mode (edge-triggered)
         bool current4 = kb->KeyDown(KEYBOARD_4);
@@ -2246,8 +2261,9 @@ void NclglRenderer::HandleCameraMovement(float msec) {
     if (kb->KeyDown(KEYBOARD_S)) moveDir = moveDir - forward;
     if (kb->KeyDown(KEYBOARD_D)) moveDir = moveDir + right;
     if (kb->KeyDown(KEYBOARD_A)) moveDir = moveDir - right;
-    if (kb->KeyDown(KEYBOARD_SPACE)) moveDir = moveDir + up;
-    if (kb->KeyDown(KEYBOARD_C)) moveDir = moveDir - up;  // C for down
+    // [STAGE-H] Move up with X instead of Space
+    if (kb->KeyDown(KEYBOARD_X)) moveDir = moveDir + up;      // X for up
+    if (kb->KeyDown(KEYBOARD_C)) moveDir = moveDir - up;      // C for down
 
     // If there's any movement, normalize and apply
     if (moveDir.Length() > 0.0f) {
@@ -3174,11 +3190,33 @@ void NclglRenderer::RenderWater() {
     waterRenderer->SetWireframe(waterWireframe);
     waterRenderer->SetDebugFlat(waterDebugFlat);
 
+    // [STAGE-I] Save and disable face culling for water sphere if enabled
+    GLboolean cullWasEnabled = GL_FALSE;
+    GLint oldCullFace = GL_BACK;
+
+    if (waterSphereNoCull) {
+        cullWasEnabled = glIsEnabled(GL_CULL_FACE);
+        if (cullWasEnabled) {
+            glGetIntegerv(GL_CULL_FACE_MODE, &oldCullFace);
+        }
+        glDisable(GL_CULL_FACE);
+    }
+
     // Render water with depth mask disabled to prevent "gray sphere" artifacts
     glDepthMask(GL_FALSE);
     waterRenderer->Render(viewMatrix, projMatrix, camera->GetPosition(),
                          irradianceCube, prefilterCube);
     glDepthMask(GL_TRUE);
+
+    // [STAGE-I] Restore culling state
+    if (waterSphereNoCull) {
+        if (cullWasEnabled) {
+            glEnable(GL_CULL_FACE);
+            glCullFace(oldCullFace);
+        } else {
+            glDisable(GL_CULL_FACE);
+        }
+    }
 
     static bool logged = false;
     if (!logged) {
@@ -3519,9 +3557,9 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
     const float R = 1.5f;  // Water sphere radius
     const float pi = 3.14159265359f;
 
-    // Stage F: Very gentle bobbing animation (barely noticeable)
-    const float bobAmp = 0.01f;  // Only 1% of radius (~0.015 units)
-    const float bobHz = 0.03f;   // ~33 second period
+    // Stage G: Clearly visible bobbing animation
+    const float bobAmp = 0.05f;  // 5% of radius (~0.075 units) - clearly visible
+    const float bobHz = 0.12f;   // ~8.3 second period - much faster
     const float bobOffset = bobAmp * R * sinf(2.0f * pi * bobHz * t);
 
     // ✅ 沉入水面的偏移（负值，向下压）
@@ -3555,8 +3593,8 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
         diagTimer = 0.0f;  // Reset timer
     }
 
-    // Stage F: Very gentle tilt (< 0.5 degrees)
-    const float tiltAmpDeg = 0.4f;
+    // Stage G: More visible tilt (~1.2 degrees)
+    const float tiltAmpDeg = 1.2f;  // 1.2 degrees - more visible
     const float tiltHz = bobHz * 0.7f;
     float tiltX = (tiltAmpDeg * pi / 180.0f) * sinf(2.0f * pi * tiltHz * t);
     float tiltZ = (tiltAmpDeg * pi / 180.0f) * cosf(2.0f * pi * (tiltHz * 0.8f) * t + 1.0f);
@@ -3579,6 +3617,14 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
 
     // ✅ 最终矩阵：先缩放，再旋转，最后平移
     Matrix4 islandRoot = T * R_mat * S;
+
+    // Stage G: Log bobbing motion
+    static int bobFrame = 0;
+    if ((bobFrame++ % 240) == 0) {
+        std::cout << "[ISLAND-G] bobOffset=" << bobOffset
+                  << " tiltX(deg)=" << (tiltX * 180.0f / pi)
+                  << " tiltZ(deg)=" << (tiltZ * 180.0f / pi) << std::endl;
+    }
 
     // Shader setup
     if (!shader) {
@@ -3716,6 +3762,34 @@ void NclglRenderer::ShutdownIslandSystem() {
     currentIslandParts = nullptr;
     islandAssetsLoaded = false;
 
+    // Delete snow shaders
+    delete snowShader;
+    snowShader = nullptr;
+    delete snowDebugShader;
+    snowDebugShader = nullptr;
+    delete snowParticleShader;     // [STAGE-I]
+    snowParticleShader = nullptr;
+
+    // Delete snow mesh
+    delete snowQuadMesh;
+    snowQuadMesh = nullptr;
+
+    // [STAGE-I] Delete snow VAO/VBO
+    if (snowVAO) {
+        glDeleteVertexArrays(1, &snowVAO);
+        snowVAO = 0;
+    }
+    if (snowVBO) {
+        glDeleteBuffers(1, &snowVBO);
+        snowVBO = 0;
+    }
+
+    // Delete snow texture
+    if (snowflakeTex) {
+        glDeleteTextures(1, &snowflakeTex);
+        snowflakeTex = 0;
+    }
+
     std::cout << "[ISLAND] Shutdown complete\n";
 }
 
@@ -3800,6 +3874,28 @@ void NclglRenderer::InitSnowSystem() {
 
     std::cout << "[SNOW] Loaded snow shader\n";
 
+    // Stage G: Load ultra-simple debug shader
+    snowDebugShader = new Shader("SnowDebugSimpleVert.glsl",
+                                  "SnowDebugSimpleFrag.glsl");
+
+    if (!snowDebugShader || !snowDebugShader->GetProgram()) {
+        std::cout << "[SNOW-G] Failed to load SnowDebugSimple shader!" << std::endl;
+    } else {
+        std::cout << "[SNOW-G] SnowDebugSimple shader loaded, program="
+                  << snowDebugShader->GetProgram() << std::endl;
+    }
+
+    // [STAGE-I] Load real snow particle shader
+    snowParticleShader = new Shader("assets/shaders/SnowParticle.vert",
+                                    "assets/shaders/SnowParticle.frag");
+
+    if (!snowParticleShader || !snowParticleShader->GetProgram()) {
+        std::cout << "[SNOW-I] Failed to load SnowParticle shader!" << std::endl;
+    } else {
+        std::cout << "[SNOW-I] SnowParticle shader loaded, program="
+                  << snowParticleShader->GetProgram() << std::endl;
+    }
+
     // Create a simple quad mesh for particles
     // Vertices: position (x, y, z) + color (r, g, b, a) + texcoord (u, v)
     std::vector<Vector3> positions = {
@@ -3863,102 +3959,167 @@ void NclglRenderer::InitSnowSystem() {
 
     std::cout << "[SNOW] Created quad mesh\n";
 
-    // Initialize particles
-    const int kSnowCount = 200;
-    snowParticles.resize(kSnowCount);
-    for (auto& p : snowParticles) {
-        RespawnSnowParticle(p);
+    // [STAGE-I] Initialize real snow particle system
+    snowParticles.resize(SNOW_COUNT);
+
+    // Spawn particles around island top
+    const float PI = 3.14159265359f;
+    for (int i = 0; i < SNOW_COUNT; ++i) {
+        SnowParticle& p = snowParticles[i];
+
+        float angle = RandomFloat(0.0f, 2.0f * PI);
+        float radius = RandomFloat(0.0f, 1.6f);   // around water sphere
+        float height = RandomFloat(1.2f, 2.4f);   // some height above sphere center
+
+        p.pos = Vector3(
+            cosf(angle) * radius,
+            height,
+            sinf(angle) * radius
+        );
+
+        // small downward velocity + slight horizontal drift
+        p.vel = Vector3(
+            RandomFloat(-0.1f, 0.1f),
+            RandomFloat(-0.6f, -0.3f),
+            RandomFloat(-0.1f, 0.1f)
+        );
+
+        p.life = RandomFloat(5.0f, 10.0f);  // lifetime
     }
 
+    // [STAGE-I] Create VAO/VBO for snow particles
+    glGenVertexArrays(1, &snowVAO);
+    glGenBuffers(1, &snowVBO);
+
+    glBindVertexArray(snowVAO);
+    glBindBuffer(GL_ARRAY_BUFFER, snowVBO);
+    glBufferData(GL_ARRAY_BUFFER, SNOW_COUNT * sizeof(Vector3), nullptr, GL_DYNAMIC_DRAW);
+
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vector3), (void*)0);
+
+    glBindVertexArray(0);
+
+    std::cout << "[SNOW-I] Created VAO/VBO for " << SNOW_COUNT << " snow particles\n";
+
     snowInited = true;
-    std::cout << "[SNOW-F] Initialization complete: " << kSnowCount << " particles, tex=" << snowflakeTex << "\n";
+    std::cout << "[SNOW-I] Initialization complete: " << SNOW_COUNT << " particles, tex=" << snowflakeTex << "\n";
 }
 
 void NclglRenderer::UpdateSnow(float dt) {
     if (!snowInited) return;
 
-    static bool firstCall = true;
-    if (firstCall) {
-        std::cout << "[SNOW] UpdateSnow called, count=" << snowParticles.size() << std::endl;
-        firstCall = false;
-    }
+    // [STAGE-I] Simple loop physics
+    const float sphereRadius = 1.5f; // use the same R as water sphere
+    const float resetHeight  = 2.5f; // top boundary
+    const float bottomY      = -0.2f; // below water sphere
+    const float PI = 3.14159265359f;
 
-    for (auto& p : snowParticles) {
-        // Update lifetime
-        p.life -= dt;
+    for (int i = 0; i < SNOW_COUNT; ++i) {
+        SnowParticle& p = snowParticles[i];
 
-        // Respawn if dead or below ground
-        if (p.life <= 0.0f || p.pos.y < 0.0f) {
-            RespawnSnowParticle(p);
-            continue;
-        }
-
-        // Update position
         p.pos += p.vel * dt;
+
+        // simple loop: if below bottom, respawn at top
+        if (p.pos.y < bottomY) {
+            float angle  = RandomFloat(0.0f, 2.0f * PI);
+            float radius = RandomFloat(0.0f, sphereRadius * 1.3f);
+
+            p.pos.x = cosf(angle) * radius;
+            p.pos.z = sinf(angle) * radius;
+            p.pos.y = resetHeight;
+        }
     }
+
+    // [STAGE-I] upload to GPU
+    glBindBuffer(GL_ARRAY_BUFFER, snowVBO);
+    glBufferSubData(GL_ARRAY_BUFFER, 0,
+                    SNOW_COUNT * sizeof(Vector3),
+                    snowParticles.data());
 }
 
 void NclglRenderer::RenderSnow() {
-    // Stage F: Minimal visible snow - single large quad above island
-    // Only called when geomMode == WaterSphere && season == Winter
-
-    if (!snowShader || !snowQuadMesh) {
-        static bool logged = false;
-        if (!logged) {
-            std::cout << "[SNOW-F] Missing shader or mesh\n";
-            logged = true;
-        }
+    // [STAGE-I] Only draw magenta debug quad if enabled (default OFF)
+    if (!showSnowDebugQuad) {
         return;
     }
 
-    // Setup GL state for transparent rendering
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Stage G: Ultra-simple magenta debug quad - guaranteed visibility
+    // Only called when geomMode == WaterSphere && season == Winter
+
+    if (!snowDebugShader || !snowDebugShader->GetProgram() || !snowQuadMesh) {
+        return;
+    }
+
+    // 1. Extreme GL state to ensure visibility
+    glDisable(GL_DEPTH_TEST);   // No depth test - always on top
     glDisable(GL_CULL_FACE);
-    glEnable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);  // Don't write to depth buffer
+    glDisable(GL_BLEND);        // Fully opaque - no alpha issues
 
-    glUseProgram(snowShader->GetProgram());
+    glUseProgram(snowDebugShader->GetProgram());
 
-    // Set view/proj matrices
-    GLint locView = glGetUniformLocation(snowShader->GetProgram(), "viewMatrix");
-    GLint locProj = glGetUniformLocation(snowShader->GetProgram(), "projMatrix");
-    GLint locParticlePos = glGetUniformLocation(snowShader->GetProgram(), "particlePos");
-    GLint locSnowSize = glGetUniformLocation(snowShader->GetProgram(), "snowSize");
+    // 2. Pass view/proj matrices
+    GLint locView  = glGetUniformLocation(snowDebugShader->GetProgram(), "viewMatrix");
+    GLint locProj  = glGetUniformLocation(snowDebugShader->GetProgram(), "projMatrix");
+    GLint locModel = glGetUniformLocation(snowDebugShader->GetProgram(), "modelMatrix");
 
-    if (locView >= 0) glUniformMatrix4fv(locView, 1, GL_FALSE, (float*)&viewMatrix);
-    if (locProj >= 0) glUniformMatrix4fv(locProj, 1, GL_FALSE, (float*)&projMatrix);
+    if (locView  >= 0) glUniformMatrix4fv(locView,  1, false, viewMatrix.values);
+    if (locProj  >= 0) glUniformMatrix4fv(locProj,  1, false, projMatrix.values);
 
-    // Bind snowflake texture
-    if (snowflakeTex) {
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, snowflakeTex);
-        GLint locTex = glGetUniformLocation(snowShader->GetProgram(), "snowTex");
-        if (locTex >= 0) glUniform1i(locTex, 0);
-    }
+    // 3. Draw a huge magenta quad above the island
+    //    y = 2.8 (higher than before), scale = 2.0 (very large)
+    Vector3 snowPos(0.0f, 2.8f, 0.0f);
+    Matrix4 model =
+        Matrix4::Translation(snowPos) *
+        Matrix4::Scale(Vector3(2.0f, 2.0f, 2.0f));
 
-    // Draw a single large billboard quad above the island
-    // Island is roughly at (0, 1.5f + 0.3f, 0) - water sphere radius + lift
-    Vector3 snowPos(0.0f, 2.5f, 0.0f);  // High above island
-    float snowSize = 1.5f;  // Large enough to be easily visible
-
-    if (locParticlePos >= 0) {
-        glUniform3f(locParticlePos, snowPos.x, snowPos.y, snowPos.z);
-    }
-    if (locSnowSize >= 0) {
-        glUniform1f(locSnowSize, snowSize);
-    }
+    if (locModel >= 0) glUniformMatrix4fv(locModel, 1, false, model.values);
 
     snowQuadMesh->Draw();
 
-    // Restore GL state
-    glDepthMask(GL_TRUE);
-    glDisable(GL_BLEND);
     glUseProgram(0);
 
-    static bool logged = false;
-    if (!logged) {
-        std::cout << "[SNOW-F] Minimal visible snow quad rendered at y=2.5, size=1.5\n";
-        logged = true;
+    // 4. Restore default state
+    glEnable(GL_DEPTH_TEST);
+    // Note: Cull/blend state restored based on project defaults
+
+    static int frameCount = 0;
+    if ((frameCount++ % 120) == 0) {
+        std::cout << "[SNOW-G] RenderSnowDebugSimple at (0, 2.8, 0), scale=2.0" << std::endl;
     }
+}
+
+// [STAGE-I] Draw real falling snow particles using point sprites
+void NclglRenderer::DrawWinterSnow() {
+    if (!snowInited || !snowParticleShader || !snowParticleShader->GetProgram()) {
+        return;
+    }
+
+    if (season != SeasonMode::Winter) {
+        return;
+    }
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    // keep depth test ON, but you may want depth mask OFF to avoid heavy overdraw
+    glDepthMask(GL_TRUE);
+
+    glUseProgram(snowParticleShader->GetProgram());
+
+    // Set uniforms
+    GLint locView = glGetUniformLocation(snowParticleShader->GetProgram(), "uView");
+    GLint locProj = glGetUniformLocation(snowParticleShader->GetProgram(), "uProj");
+    GLint locPointSize = glGetUniformLocation(snowParticleShader->GetProgram(), "uPointSize");
+
+    if (locView >= 0) glUniformMatrix4fv(locView, 1, GL_FALSE, viewMatrix.values);
+    if (locProj >= 0) glUniformMatrix4fv(locProj, 1, GL_FALSE, projMatrix.values);
+    if (locPointSize >= 0) glUniform1f(locPointSize, 7.0f); // tweak
+
+    glBindVertexArray(snowVAO);
+    glDrawArrays(GL_POINTS, 0, SNOW_COUNT);
+    glBindVertexArray(0);
+
+    glUseProgram(0);
+    glDisable(GL_BLEND);
 }
