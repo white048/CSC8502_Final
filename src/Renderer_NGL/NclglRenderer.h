@@ -199,6 +199,34 @@ protected:
     Shader* shBRDF;              // BRDF integration shader
     Shader* skyboxShader;        // Skybox rendering shader
     Mesh*   cubeMesh;            // Unit cube for cubemap capture (deprecated)
+
+    // [STAGE-J] Time-of-day system (0.0 = day, 1.0 = night, loops)
+    float timeOfDay;             // Current time (0..1, loops)
+    float dayNightSpeed;         // Speed of time progression (default 0.05 = 20sec cycle)
+    bool autoTimeTransition;     // Auto-advance time (T key toggle)
+
+    // [STAGE-J] Day/Night Skybox Mode
+    enum class SkyboxMode {
+        LegacySingle = 0,        // existing behavior (env cube / six-face)
+        DayNightBlend = 1        // new day/night blended cubemaps
+    };
+    SkyboxMode skyboxMode;       // Current skybox mode (F6 toggle)
+    GLuint cubeMapDay;           // Day skybox cubemap from cross PNG
+    GLuint cubeMapNight;         // Night skybox cubemap from cross PNG
+    Shader* skyboxDayNightShader; // Day/night blending shader
+
+    // [STAGE-J] Celestial Bodies (Sun & Moon)
+    struct CelestialBody {
+        Mesh*   mesh = nullptr;
+        Vector3 color;
+        float   orbitRadius = 4.0f;
+        float   scale = 0.3f;
+    };
+    CelestialBody sunBody;
+    CelestialBody moonBody;
+    Vector3 sunWorldPos;         // Current sun position
+    Vector3 moonWorldPos;        // Current moon position
+    Shader* celestialShader;     // Toon shader for sun/moon
     UnitCube* unitCube;          // Unit cube for skybox and IBL capture
 
     // glTF Model System
@@ -327,4 +355,9 @@ protected:
     void RenderSnow();                       // Render magenta debug quad (F9 toggle)
     void DrawWinterSnow();                   // [STAGE-I] Draw real falling snow particles
     float RandomFloat(float min, float max); // Helper for random values
+
+    // [STAGE-J] Day/Night and Celestial System
+    GLuint CreateCubeMapFromVerticalCross(const std::string& filename);  // Load cross PNG to cubemap
+    void UpdateTimeOfDay(float dt);          // Update time-of-day with auto-transition
+    void DrawCelestialBodies();              // Render sun and moon orbiting the water sphere
 };

@@ -188,6 +188,17 @@ NclglRenderer::NclglRenderer(Window& parent)
     , debugSnowOnlyMode(false)     // DEBUG: Off by default, toggle with F9
     , debugFreezeIslandBob(false)  // DEBUG: Will enable later for camera testing
     , showSnowDebugQuad(false)     // [STAGE-I] Hide magenta debug quad by default
+    // [STAGE-J] Day/Night Time System
+    , timeOfDay(0.0f)              // Start at day (0.0 = full day, 1.0 = full night)
+    , dayNightSpeed(0.05f)         // 20 second full cycle by default
+    , autoTimeTransition(true)     // Auto-advance time enabled by default
+    // [STAGE-J] Day/Night Skybox
+    , skyboxMode(SkyboxMode::DayNightBlend)  // Default to new day/night blended mode
+    , cubeMapDay(0)
+    , cubeMapNight(0)
+    , skyboxDayNightShader(nullptr)
+    // [STAGE-J] Celestial Bodies
+    , celestialShader(nullptr)
 {
     std::cout << "[STATE] Default geometry mode = WaterSphere\n";
     std::cout << "[STATE] Default season mode = Spring\n";
@@ -961,6 +972,84 @@ void NclglRenderer::LoadAssets() {
               << ", exposure=" << exposure
               << ", tone=" << (toneMappingMode == 0 ? "Reinhard" : "ACES") << "\n";
 
+    // ========================================================================
+    // [STAGE-J] Load Sun & Moon Models and Shaders
+    // ========================================================================
+    std::cout << "\n[STAGE-J] Loading celestial bodies and day/night system...\n";
+
+    // Load celestial shader
+    celestialShader = new Shader("CelestialToon.vert", "CelestialToon.frag");
+    if (!celestialShader->LoadSuccess()) {
+        std::cout << "[WARN] Celestial shader failed to load\n";
+        delete celestialShader;
+        celestialShader = nullptr;
+    } else {
+        std::cout << "[STAGE-J] Celestial toon shader loaded\n";
+    }
+
+    // Load sun and moon OBJ meshes
+    sunBody.mesh = Mesh::LoadFromMeshFile("Sun_Cartoon_Lowpoly.obj");
+    if (!sunBody.mesh) {
+        std::cout << "[WARN] Sun OBJ failed to load, trying alternate path...\n";
+        sunBody.mesh = LoadIslandOBJ("assets/models/sun/Sun_Cartoon_Lowpoly.obj");
+    }
+    if (sunBody.mesh) {
+        std::cout << "[STAGE-J] Sun model loaded\n";
+    } else {
+        std::cout << "[ERROR] Failed to load sun model\n";
+    }
+
+    moonBody.mesh = Mesh::LoadFromMeshFile("half moon.obj");
+    if (!moonBody.mesh) {
+        std::cout << "[WARN] Moon OBJ failed to load, trying alternate path...\n";
+        moonBody.mesh = LoadIslandOBJ("assets/models/moon/half moon.obj");
+    }
+    if (moonBody.mesh) {
+        std::cout << "[STAGE-J] Moon model loaded\n";
+    } else {
+        std::cout << "[ERROR] Failed to load moon model\n";
+    }
+
+    // Set sun/moon properties
+    sunBody.color = Vector3(1.0f, 0.92f, 0.45f); // warm yellow
+    sunBody.orbitRadius = 4.0f;
+    sunBody.scale = 0.35f;
+
+    moonBody.color = Vector3(0.7f, 0.8f, 1.0f); // pale blue
+    moonBody.orbitRadius = 4.0f;
+    moonBody.scale = 0.28f;
+
+    std::cout << "[STAGE-J] Sun/Moon properties: orbitRadius=" << sunBody.orbitRadius
+              << ", sunScale=" << sunBody.scale << ", moonScale=" << moonBody.scale << "\n";
+
+    // Load day/night skybox shader
+    skyboxDayNightShader = new Shader("SkyboxDayNight.vert", "SkyboxDayNight.frag");
+    if (!skyboxDayNightShader->LoadSuccess()) {
+        std::cout << "[WARN] Day/Night skybox shader failed to load\n";
+        delete skyboxDayNightShader;
+        skyboxDayNightShader = nullptr;
+    } else {
+        std::cout << "[STAGE-J] Day/Night skybox shader loaded\n";
+    }
+
+    // Load day and night cubemaps from cross PNG
+    cubeMapDay = CreateCubeMapFromVerticalCross("assets/textures/cubemap/Cubemap_Sky_sun-512x512.png");
+    cubeMapNight = CreateCubeMapFromVerticalCross("assets/textures/cubemap/Cubemap_Sky_moon-512x512.png");
+
+    if (cubeMapDay && cubeMapNight) {
+        std::cout << "[STAGE-J] Day/Night cubemaps loaded successfully\n";
+        std::cout << "[STAGE-J] Day cubemap ID=" << cubeMapDay << ", Night cubemap ID=" << cubeMapNight << "\n";
+    } else {
+        std::cout << "[ERROR] Failed to load day/night cubemaps\n";
+    }
+
+    std::cout << "[STAGE-J] Day/Night system initialized\n";
+    std::cout << "  T  - Toggle auto time-of-day transition (currently "
+              << (autoTimeTransition ? "ON" : "OFF") << ")\n";
+    std::cout << "  N  - Instant flip between day and night\n";
+    std::cout << "  F6 - Toggle skybox mode (DayNightBlend <-> LegacySingle)\n";
+    std::cout << "========================================\n";
+
     CHECK_GL_ERROR("LoadAssets");
 }
 
@@ -1015,6 +1104,9 @@ void NclglRenderer::UpdateScene(float msec) {
         modelMatrix = Matrix4::Rotation(rotation, Vector3(0, 1, 0)) *
                       Matrix4::Rotation(rotation * 0.7f, Vector3(1, 0, 0));
     }
+
+    // [STAGE-J] Update time-of-day system
+    UpdateTimeOfDay(deltaTime);
 
     // Update water system
     if (waterRenderer) {
@@ -1357,6 +1449,9 @@ void NclglRenderer::RenderScene() {
         // Render skybox first (fills background with depth = LEQUAL)
         std::cout << "[RENDER_STAGE] Skybox\n";
         RenderSkybox();
+
+        // [STAGE-J] Render celestial bodies (sun & moon) after skybox
+        DrawCelestialBodies();
 
         // Branch on geometry mode to render primary model
         std::cout << "[RENDER_STAGE] Scene (mode=" << GetGeometryModeName() << ")\n";
@@ -1886,11 +1981,16 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
         }
         prevKeyStateF5 = currentF5;
 
-        // F6: Toggle Skybox (edge-triggered)
+        // [STAGE-J] F6: Toggle Skybox Mode (edge-triggered)
         bool currentF6 = kb->KeyDown(KEYBOARD_F6);
         if (currentF6 && !prevKeyStateF6) {
-            showSkybox = !showSkybox;
-            std::cout << "[KEY] F6 showSkybox=" << (showSkybox ? "ON" : "OFF") << "\n";
+            if (skyboxMode == SkyboxMode::LegacySingle) {
+                skyboxMode = SkyboxMode::DayNightBlend;
+                std::cout << "[SKY] SkyboxMode = DayNightBlend (new day/night)" << std::endl;
+            } else {
+                skyboxMode = SkyboxMode::LegacySingle;
+                std::cout << "[SKY] SkyboxMode = LegacySingle" << std::endl;
+            }
             keyDebounceTimer = KEY_DEBOUNCE_TIME;
         }
         prevKeyStateF6 = currentF6;
@@ -1998,17 +2098,11 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
         std::cout << "[Lighting] Shininess: " << shininess << "\n";
     }
 
-    // T: Toggle texture filter mode
+    // [STAGE-J] T: Toggle auto time-of-day transition
     if (kb->KeyTriggered(KEYBOARD_T)) {
-        textureFilterMode = (textureFilterMode + 1) % 2;
-        GLenum filterMode = (textureFilterMode == 0) ? GL_NEAREST : GL_LINEAR;
-
-        glBindTexture(GL_TEXTURE_2D, proceduralTexture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filterMode);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filterMode);
-        glBindTexture(GL_TEXTURE_2D, 0);
-
-        std::cout << "[Texture] Filter: " << (textureFilterMode == 0 ? "NEAREST" : "LINEAR") << "\n";
+        autoTimeTransition = !autoTimeTransition;
+        std::cout << "[TIME] autoTimeTransition = "
+                  << (autoTimeTransition ? "ON" : "OFF") << std::endl;
     }
 
     // Y: Toggle texture wrap mode
@@ -2061,17 +2155,22 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
         std::cout << "[Shading] Mode: " << (usePBR ? "PBR" : "PHONG") << "\n";
     }
 
-    // N: Toggle normal mapping (Shift+N moved to F8)
+    // N: Instant day/night flip (Stage J) or toggle normal mapping (Ctrl+N)
     // Shift+N: Toggle normal visualization (debug)
     if (kb->KeyTriggered(KEYBOARD_N)) {
         if (kb->KeyDown(KEYBOARD_SHIFT)) {
             // Shift+N: Toggle normal visualization
             showNormals = !showNormals;
             std::cout << "[STATE] showNormals = " << (showNormals ? "ON" : "OFF") << std::endl;
-        } else {
-            // N only: Toggle normal mapping
+        } else if (kb->KeyDown(KEYBOARD_CONTROL)) {
+            // Ctrl+N: Toggle normal mapping
             useNormalMap = !useNormalMap;
             std::cout << "[NormalMap] " << (useNormalMap ? "ENABLED" : "DISABLED") << "\n";
+        } else {
+            // [STAGE-J] N only: Instant flip between day and night
+            timeOfDay = (timeOfDay < 0.5f) ? 1.0f : 0.0f;
+            std::cout << "[TIME] timeOfDay set to "
+                      << (timeOfDay < 0.5f ? "DAY" : "NIGHT") << std::endl;
         }
     }
 
@@ -2769,51 +2868,13 @@ void NclglRenderer::IBL_ValidateTextures() {
 }
 
 void NclglRenderer::RenderSkybox() {
-    if (!showSkybox || !skyboxShader || !unitCube) {
+    if (!showSkybox || !unitCube) {
         static bool logged = false;
         if (!logged && showSkybox) {
-            if (!skyboxShader) std::cerr << "[SKYBOX] skyboxShader is NULL\n";
             if (!unitCube) std::cerr << "[SKYBOX] unitCube is NULL\n";
             logged = true;
         }
         return;
-    }
-
-    // Determine which cubemap to use
-    GLuint texToUse = 0;
-    const char* source = "";
-    if (skyUseSixFace && skyboxCube6) {
-        texToUse = skyboxCube6;
-        source = "sixface";
-    } else if (envCubeMap) {
-        texToUse = envCubeMap;
-        source = "env";
-    }
-
-    if (!texToUse) {
-        static bool logged = false;
-        if (!logged) {
-            std::cerr << "[SKYBOX] No valid cubemap texture available\n";
-            if (skyUseSixFace && !skyboxCube6) std::cerr << "[SKYBOX] skyboxCube6 is NULL\n";
-            if (!skyUseSixFace && !envCubeMap) std::cerr << "[SKYBOX] envCubeMap is NULL\n";
-            logged = true;
-        }
-        return;
-    }
-
-    if (!skyboxShader->LoadSuccess()) {
-        std::cerr << "[SKYBOX] Shader failed to load\n";
-        return;
-    }
-
-    // Log skybox draw info (once per frame is fine, but we'll only log changes)
-    static bool lastSkyUseSixFace = skyUseSixFace;
-    static GLuint lastTexID = 0;
-    if (lastSkyUseSixFace != skyUseSixFace || lastTexID != texToUse) {
-        std::cout << "[SKY] draw source=" << source << ", tex=" << texToUse
-                  << ", shader=" << skyboxShader->GetProgram() << "\n";
-        lastSkyUseSixFace = skyUseSixFace;
-        lastTexID = texToUse;
     }
 
     // Save depth state
@@ -2832,32 +2893,127 @@ void NclglRenderer::RenderSkybox() {
     glDepthMask(GL_FALSE);
     glDepthFunc(GL_LEQUAL);
 
-    BindShader(skyboxShader);
-    GLuint prog = skyboxShader->GetProgram();
+    // [STAGE-J] Branch on skybox mode
+    if (skyboxMode == SkyboxMode::DayNightBlend) {
+        // New day/night blended skybox
+        if (!skyboxDayNightShader || !skyboxDayNightShader->LoadSuccess()) {
+            std::cerr << "[SKYBOX] Day/Night shader not available\n";
+            // Restore states
+            glDepthMask(depthMask);
+            glDepthFunc(depthFunc);
+            if (cullEnabled) glEnable(GL_CULL_FACE);
+            return;
+        }
 
-    // Remove translation from view matrix (keep only rotation)
-    Matrix4 skyView = viewMatrix;
-    skyView.values[12] = 0;
-    skyView.values[13] = 0;
-    skyView.values[14] = 0;
+        if (!cubeMapDay || !cubeMapNight) {
+            std::cerr << "[SKYBOX] Day/Night cubemaps not loaded\n";
+            // Restore states
+            glDepthMask(depthMask);
+            glDepthFunc(depthFunc);
+            if (cullEnabled) glEnable(GL_CULL_FACE);
+            return;
+        }
 
-    // Bind uniforms (using standard names)
-    glUniformMatrix4fv(glGetUniformLocation(prog, "uProj"), 1, false, (float*)&projMatrix);
-    glUniformMatrix4fv(glGetUniformLocation(prog, "uView"), 1, false, (float*)&skyView);
+        BindShader(skyboxDayNightShader);
+        GLuint prog = skyboxDayNightShader->GetProgram();
 
-    // [FIX] Set uSkyboxDebug (int) for F6 visibility testing
-    GLint locDebug = glGetUniformLocation(prog, "uSkyboxDebug");
-    if (locDebug >= 0) {
-        glUniform1i(locDebug, 0); // 0=normal rendering, 1=magenta debug
+        // Remove translation from view matrix (keep only rotation)
+        Matrix4 skyView = viewMatrix;
+        skyView.values[12] = 0;
+        skyView.values[13] = 0;
+        skyView.values[14] = 0;
+
+        // Bind uniforms
+        glUniformMatrix4fv(glGetUniformLocation(prog, "uProj"), 1, false, (float*)&projMatrix);
+        glUniformMatrix4fv(glGetUniformLocation(prog, "uView"), 1, false, (float*)&skyView);
+        glUniform1f(glGetUniformLocation(prog, "timeOfDay"), timeOfDay);
+
+        // Bind day and night cubemaps
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cubeMapDay);
+        glUniform1i(glGetUniformLocation(prog, "cubeTexDay"), 0);
+
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cubeMapNight);
+        glUniform1i(glGetUniformLocation(prog, "cubeTexNight"), 1);
+
+        // Draw unit cube
+        unitCube->Draw();
+
+    } else {
+        // Legacy single skybox mode
+        if (!skyboxShader || !skyboxShader->LoadSuccess()) {
+            std::cerr << "[SKYBOX] Legacy shader not available\n";
+            // Restore states
+            glDepthMask(depthMask);
+            glDepthFunc(depthFunc);
+            if (cullEnabled) glEnable(GL_CULL_FACE);
+            return;
+        }
+
+        // Determine which cubemap to use
+        GLuint texToUse = 0;
+        const char* source = "";
+        if (skyUseSixFace && skyboxCube6) {
+            texToUse = skyboxCube6;
+            source = "sixface";
+        } else if (envCubeMap) {
+            texToUse = envCubeMap;
+            source = "env";
+        }
+
+        if (!texToUse) {
+            static bool logged = false;
+            if (!logged) {
+                std::cerr << "[SKYBOX] No valid cubemap texture available\n";
+                if (skyUseSixFace && !skyboxCube6) std::cerr << "[SKYBOX] skyboxCube6 is NULL\n";
+                if (!skyUseSixFace && !envCubeMap) std::cerr << "[SKYBOX] envCubeMap is NULL\n";
+                logged = true;
+            }
+            // Restore states
+            glDepthMask(depthMask);
+            glDepthFunc(depthFunc);
+            if (cullEnabled) glEnable(GL_CULL_FACE);
+            return;
+        }
+
+        // Log skybox draw info (once per frame is fine, but we'll only log changes)
+        static bool lastSkyUseSixFace = skyUseSixFace;
+        static GLuint lastTexID = 0;
+        if (lastSkyUseSixFace != skyUseSixFace || lastTexID != texToUse) {
+            std::cout << "[SKY] draw source=" << source << ", tex=" << texToUse
+                      << ", shader=" << skyboxShader->GetProgram() << "\n";
+            lastSkyUseSixFace = skyUseSixFace;
+            lastTexID = texToUse;
+        }
+
+        BindShader(skyboxShader);
+        GLuint prog = skyboxShader->GetProgram();
+
+        // Remove translation from view matrix (keep only rotation)
+        Matrix4 skyView = viewMatrix;
+        skyView.values[12] = 0;
+        skyView.values[13] = 0;
+        skyView.values[14] = 0;
+
+        // Bind uniforms (using standard names)
+        glUniformMatrix4fv(glGetUniformLocation(prog, "uProj"), 1, false, (float*)&projMatrix);
+        glUniformMatrix4fv(glGetUniformLocation(prog, "uView"), 1, false, (float*)&skyView);
+
+        // [FIX] Set uSkyboxDebug (int) for F6 visibility testing
+        GLint locDebug = glGetUniformLocation(prog, "uSkyboxDebug");
+        if (locDebug >= 0) {
+            glUniform1i(locDebug, 0); // 0=normal rendering, 1=magenta debug
+        }
+
+        // Bind selected cubemap to texture unit 0
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, texToUse);
+        glUniform1i(glGetUniformLocation(prog, "uSkybox"), 0);
+
+        // Draw unit cube
+        unitCube->Draw();
     }
-
-    // Bind selected cubemap to texture unit 0
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_CUBE_MAP, texToUse);
-    glUniform1i(glGetUniformLocation(prog, "uSkybox"), 0);
-
-    // Draw unit cube
-    unitCube->Draw();
 
     // Restore depth state
     glDepthMask(depthMask);
@@ -4122,4 +4278,165 @@ void NclglRenderer::DrawWinterSnow() {
 
     glUseProgram(0);
     glDisable(GL_BLEND);
+}
+
+// ============================================================================
+// [STAGE-J] DAY/NIGHT TIME SYSTEM
+// ============================================================================
+
+void NclglRenderer::UpdateTimeOfDay(float dt) {
+    if (autoTimeTransition) {
+        timeOfDay += dt * dayNightSpeed;
+        if (timeOfDay > 1.0f) {
+            timeOfDay -= 1.0f; // loop 0..1
+        }
+    }
+
+    // Update celestial body positions based on timeOfDay
+    const float PI = 3.14159265359f;
+    float sunAngle = timeOfDay * 2.0f * PI;
+
+    // Diagonal orbit calculation
+    // Combination of vertical (Y) and diagonal XZ direction
+    Vector3 up = Vector3(0, 1, 0);
+    Vector3 diag = Vector3(1, 0, 1);
+    diag.Normalise();
+
+    // Lambda for orbit position calculation
+    auto OrbitPos = [&](float angle, float radius) -> Vector3 {
+        Vector3 dir = up * cosf(angle) + diag * sinf(angle);
+        dir.Normalise();
+        return dir * radius;
+    };
+
+    // Sun and moon are on opposite sides of the orbit
+    sunWorldPos = OrbitPos(sunAngle, sunBody.orbitRadius);
+    moonWorldPos = OrbitPos(sunAngle + PI, moonBody.orbitRadius);
+}
+
+// ============================================================================
+// [STAGE-J] CELESTIAL BODIES RENDERING (SUN & MOON)
+// ============================================================================
+
+void NclglRenderer::DrawCelestialBodies() {
+    if (!celestialShader || !celestialShader->LoadSuccess()) return;
+    if (!sunBody.mesh || !moonBody.mesh) return;
+
+    glUseProgram(celestialShader->GetProgram());
+
+    // Set view and projection matrices
+    GLint locView = glGetUniformLocation(celestialShader->GetProgram(), "uView");
+    GLint locProj = glGetUniformLocation(celestialShader->GetProgram(), "uProj");
+    GLint locModel = glGetUniformLocation(celestialShader->GetProgram(), "uModel");
+    GLint locBaseColor = glGetUniformLocation(celestialShader->GetProgram(), "uBaseColor");
+    GLint locLightDir = glGetUniformLocation(celestialShader->GetProgram(), "uLightDir");
+    GLint locViewPos = glGetUniformLocation(celestialShader->GetProgram(), "uViewPos");
+
+    if (locView >= 0) glUniformMatrix4fv(locView, 1, GL_FALSE, viewMatrix.values);
+    if (locProj >= 0) glUniformMatrix4fv(locProj, 1, GL_FALSE, projMatrix.values);
+
+    Vector3 camPos = camera->GetPosition();
+    if (locViewPos >= 0) glUniform3f(locViewPos, camPos.x, camPos.y, camPos.z);
+
+    // Light direction (from sun to origin)
+    Vector3 lightDir = sunWorldPos;
+    lightDir.Normalise();
+    lightDir = lightDir * -1.0f;
+    if (locLightDir >= 0) glUniform3f(locLightDir, lightDir.x, lightDir.y, lightDir.z);
+
+    // Draw SUN
+    {
+        Matrix4 model = Matrix4::Translation(sunWorldPos) *
+                       Matrix4::Scale(Vector3(sunBody.scale, sunBody.scale, sunBody.scale));
+
+        if (locModel >= 0) glUniformMatrix4fv(locModel, 1, GL_FALSE, model.values);
+        if (locBaseColor >= 0) glUniform3f(locBaseColor, sunBody.color.x, sunBody.color.y, sunBody.color.z);
+
+        sunBody.mesh->Draw();
+    }
+
+    // Draw MOON
+    {
+        Matrix4 model = Matrix4::Translation(moonWorldPos) *
+                       Matrix4::Scale(Vector3(moonBody.scale, moonBody.scale, moonBody.scale));
+
+        if (locModel >= 0) glUniformMatrix4fv(locModel, 1, GL_FALSE, model.values);
+        if (locBaseColor >= 0) glUniform3f(locBaseColor, moonBody.color.x, moonBody.color.y, moonBody.color.z);
+
+        moonBody.mesh->Draw();
+    }
+
+    glUseProgram(0);
+}
+
+// ============================================================================
+// [STAGE-J] CUBEMAP FROM VERTICAL CROSS PNG
+// ============================================================================
+
+GLuint NclglRenderer::CreateCubeMapFromVerticalCross(const std::string& filename) {
+    int width, height, channels;
+    unsigned char* data = stbi_load(filename.c_str(), &width, &height, &channels, 4);
+    if (!data) {
+        std::cout << "[CUBEMAP] Failed to load cross image: " << filename << std::endl;
+        return 0;
+    }
+
+    int faceSize = width / 4; // should be 512
+    std::cout << "[CUBEMAP] Loaded cross image: " << filename
+              << " (" << width << "x" << height << "), faceSize=" << faceSize << std::endl;
+
+    // Extract face helper function
+    auto ExtractFace = [&](int tileX, int tileY) -> std::vector<unsigned char> {
+        std::vector<unsigned char> face(faceSize * faceSize * 4);
+        for (int y = 0; y < faceSize; ++y) {
+            int srcY = tileY * faceSize + y;
+            for (int x = 0; x < faceSize; ++x) {
+                int srcX = tileX * faceSize + x;
+
+                int srcIndex = (srcY * width + srcX) * 4;
+                int dstIndex = (y * faceSize + x) * 4;
+                memcpy(&face[dstIndex], &data[srcIndex], 4);
+            }
+        }
+        return face;
+    };
+
+    std::vector<unsigned char> px = ExtractFace(2, 1); // +X
+    std::vector<unsigned char> nx = ExtractFace(0, 1); // -X
+    std::vector<unsigned char> py = ExtractFace(1, 0); // +Y
+    std::vector<unsigned char> ny = ExtractFace(1, 2); // -Y
+    std::vector<unsigned char> pz = ExtractFace(1, 1); // +Z
+    std::vector<unsigned char> nz = ExtractFace(3, 1); // -Z
+
+    GLuint texID;
+    glGenTextures(1, &texID);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, texID);
+
+    glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0, GL_RGBA8, faceSize, faceSize, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glTexImage2D(GL_TEXTURE_CUBE_MAP_NEGATIVE_X, 0, GL_RGBA8, faceSize, faceSize, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, nx.data());
+    glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_Y, 0, GL_RGBA8, faceSize, faceSize, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, py.data());
+    glTexImage2D(GL_TEXTURE_CUBE_MAP_NEGATIVE_Y, 0, GL_RGBA8, faceSize, faceSize, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, ny.data());
+    glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_Z, 0, GL_RGBA8, faceSize, faceSize, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, pz.data());
+    glTexImage2D(GL_TEXTURE_CUBE_MAP_NEGATIVE_Z, 0, GL_RGBA8, faceSize, faceSize, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, nz.data());
+
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+
+    stbi_image_free(data);
+
+    std::cout << "[CUBEMAP] Created cubemap from cross: " << filename
+              << ", id = " << texID << std::endl;
+
+    return texID;
 }

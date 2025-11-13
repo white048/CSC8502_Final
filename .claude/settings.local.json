@@ -26,7 +26,12 @@
       "Bash(del nul 2)",
       "Bash(timeout /t 2)",
       "Bash(del E:CppStudyCSC8502_Finalstage_f_test.txt 2)",
-      "Bash(./CSC8502_Final.exe)"
+      "Bash(./CSC8502_Final.exe)",
+      "Bash(E:CppStudyCSC8502_FinalsrcRenderer_NGLNclglRenderer.cpp)",
+      "Bash(cmd /c \"type E:\\CppStudy\\CSC8502_Final\\stage_j_functions.cpp >> E:\\CppStudy\\CSC8502_Final\\src\\Renderer_NGL\\NclglRenderer.cpp\")",
+      "Bash(git checkout:*)",
+      "Bash(cmd:*)",
+      "Bash(del E:CppStudyCSC8502_Finalstage_j_functions.cpp)"
     ],
     "deny": [],
     "ask": []
