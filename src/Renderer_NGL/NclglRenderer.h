@@ -302,7 +302,6 @@ protected:
     GLuint snowflakeTex;
     Shader* snowShader;
     Mesh* snowQuadMesh;          // Single quad for snow particles
-    GLuint snowDebugVAO;         // VAO for fullscreen triangle in Stage D.2
     bool snowInited;
     bool debugSnowOnlyMode;      // DEBUG: Only render snow, freeze camera
     bool debugFreezeIslandBob;   // DEBUG: Disable island bobbing for camera testing
