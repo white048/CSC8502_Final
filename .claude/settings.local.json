@@ -22,7 +22,10 @@
       "Bash(start /B x64ReleaseCSC8502_Final.exe)",
       "Bash(timeout /t 5)",
       "Bash(ping:*)",
-      "Bash(taskkill:*)"
+      "Bash(taskkill:*)",
+      "Bash(del nul 2)",
+      "Bash(timeout /t 2)",
+      "Bash(del E:CppStudyCSC8502_Finalstage_f_test.txt 2)"
     ],
     "deny": [],
     "ask": []

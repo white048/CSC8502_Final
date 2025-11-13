@@ -208,7 +208,7 @@ NclglRenderer::~NclglRenderer(void) {
     delete postProcessShader;
     delete pbrShader;
     delete normalDebugShader;
-    delete axesShader;
+    // Note: axesShader points to 'shader', don't delete it separately
     delete shEquirect2Cube;
     delete shIrradiance;
     delete shPrefilter;
@@ -2345,31 +2345,24 @@ void NclglRenderer::InitCoordinateAxes() {
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);  // Unbind buffer as well
 
-    // Try to load axes shader (simple vertex color shader)
-    // We'll reuse the basic shader if available, or work without axes rendering
-    axesShader = new Shader("AxisVert.glsl", "AxisFrag.glsl");
-    if (!axesShader->LoadSuccess()) {
-        std::cout << "[Axes] Warning: Could not load axis shaders, trying basic shaders...\n";
-        delete axesShader;
-        axesShader = new Shader("BasicVert.glsl", "BasicFrag.glsl");
-        if (!axesShader->LoadSuccess()) {
-            std::cout << "[Axes] Warning: No suitable shader found, axes will not render\n";
-            delete axesShader;
-            axesShader = nullptr;
-            axesReady = false;
-            glDeleteVertexArrays(1, &axesVAO);
-            glDeleteBuffers(1, &axesVBO);
-            axesVAO = 0;
-            axesVBO = 0;
-            return;
-        } else {
-            // BasicShader loaded, but verify it has the right attributes
-            std::cout << "[Axes] Using BasicShader for axes (may have different attribute layout)\n";
-        }
+    // Reuse the existing VertexColor shader (already loaded in LoadAssets)
+    // The axes VAO uses location 0 for position (vec3) and location 1 for color (vec4),
+    // which matches VertexColorVert.glsl layout
+    axesShader = shader;  // Point to existing VertexColor shader, don't allocate new one
+
+    if (!axesShader || !axesShader->LoadSuccess()) {
+        std::cout << "[Axes] Error: VertexColor shader not available for axes\n";
+        axesReady = false;
+        glDeleteVertexArrays(1, &axesVAO);
+        glDeleteBuffers(1, &axesVBO);
+        axesVAO = 0;
+        axesVBO = 0;
+        axesShader = nullptr;
+        return;
     }
 
     axesReady = true;
-    std::cout << "[Axes] Coordinate axes initialized successfully\n";
+    std::cout << "[Axes] Coordinate axes initialized successfully (using VertexColor shader)\n";
     CHECK_GL_ERROR("Init coordinate axes");
 }
 
