@@ -39,6 +39,16 @@
 // - 统一 uniform: projMatrix / viewMatrix / modelMatrix
 // - PI 常量由 common.h 提供
 
+// ----------------------------------------------------------------------
+// Local clamp helper (no dependency on <algorithm> or C++17 std::clamp)
+// ----------------------------------------------------------------------
+template<typename T>
+static inline T ClampValue(const T& v, const T& lo, const T& hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
 // Windows Virtual Key Codes for bracket keys (not in NCLGL enum)
 #ifndef VK_OEM_4
 #define VK_OEM_4 0xDB  // '[' key
@@ -46,6 +56,16 @@
 #ifndef VK_OEM_6
 #define VK_OEM_6 0xDD  // ']' key
 #endif
+
+// [STAGE-K] Helper function for smooth interpolation
+static inline float smoothstep(float edge0, float edge1, float x) {
+    float t = std::max(0.0f, std::min(1.0f, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static inline float RadiansToDegrees(float r) {
+    return r * 180.0f / 3.14159265359f;
+}
 
 NclglRenderer::NclglRenderer(Window& parent)
     : OGLRenderer(parent)
@@ -160,6 +180,7 @@ NclglRenderer::NclglRenderer(Window& parent)
     , waterWireframe(false)
     , waterDebugFlat(false)
     , waterSphereNoCull(true)    // [STAGE-I] default: no culling for water sphere
+    , waterSphereCenter(0.0f, 0.0f, 0.0f)
     , season(SeasonMode::Spring)  // Default: spring season
     , islandColormapTex(0)
     , islandAssetsLoaded(false)
@@ -175,6 +196,7 @@ NclglRenderer::NclglRenderer(Window& parent)
     , islandYawDegPerSec(0.5f)     // ✅ 非常慢的自转
     , islandYawAccumulator(0.0f)
     , islandGlobalTime(0.0f)
+    , islandWobbleTime(0.0f)
     , showNormals(false)           // ✅ 默认不显示法线
     , showAxes(false)              // ✅ 默认不显示坐标轴
     , snowflakeTex(0)
@@ -199,9 +221,24 @@ NclglRenderer::NclglRenderer(Window& parent)
     , skyboxDayNightShader(nullptr)
     // [STAGE-J] Celestial Bodies
     , celestialShader(nullptr)
+    // [STAGE-K] Day/Night Switch
+    , isDay(true)                  // Start in day mode
+    , prevIsDay(true)
+    , currentCubeMap(0)            // Will be set to cubeMapDay in LoadAssets
+    // [STAGE-K] Auto Camera Track
+    , useAutoCamera(true)          // Start in auto-track mode
+    , camTrackT(0.0f)
+    , autoCamAngle(0.0f)
+    , autoCamOrbitRadius(0.0f)
+    , autoCamHeightOffset(0.0f)
+    , autoCamAngularSpeed(2.0f * 3.14159265359f / 22.0f) // full orbit ~22s
+    , islandRootPosition(0.0f, 0.0f, 0.0f)
+    , islandRootMatrix()
+    , islandTopHeight(1.0f)
 {
     std::cout << "[STATE] Default geometry mode = WaterSphere\n";
     std::cout << "[STATE] Default season mode = Spring\n";
+    std::cout << "[CAMERA] BoatOrbit camera enabled (radius=2.0*R, heightOffset=0.3*R, period=20s)\n";
 }
 
 NclglRenderer::~NclglRenderer(void) {
@@ -1039,6 +1076,9 @@ void NclglRenderer::LoadAssets() {
     if (cubeMapDay && cubeMapNight) {
         std::cout << "[STAGE-J] Day/Night cubemaps loaded successfully\n";
         std::cout << "[STAGE-J] Day cubemap ID=" << cubeMapDay << ", Night cubemap ID=" << cubeMapNight << "\n";
+
+        // [STAGE-K] Initialize currentCubeMap to day (since isDay=true at start)
+        currentCubeMap = cubeMapDay;
     } else {
         std::cout << "[ERROR] Failed to load day/night cubemaps\n";
     }
@@ -1120,6 +1160,12 @@ void NclglRenderer::UpdateScene(float msec) {
     if (!debugSnowOnlyMode && geomMode == GeometryMode::WaterSphere && season == SeasonMode::Winter) {
         UpdateSnow(deltaTime);
     }
+
+    // [STAGE-K] Simple orbit camera around island
+    UpdateBoatOrbitCamera(deltaTime);
+
+    // Build view matrix from updated camera
+    viewMatrix = camera->BuildViewMatrix();
 }
 
 void NclglRenderer::RenderCubeWithCurrentShader() {
@@ -1502,6 +1548,52 @@ void NclglRenderer::RenderScene() {
         // Render coordinate axes for reference (only if enabled)
         if (showAxes) {
             RenderCoordinateAxes();
+        }
+
+        // Print final modification report once after systems are active
+        static bool reportPrinted = false;
+        if (!reportPrinted && waterRenderer && islandAssetsLoaded) {
+            std::cout << "=========================================\n";
+            std::cout << "[REPORT] Island Boat + Water + TimeOfDay\n";
+            std::cout << "=========================================\n";
+
+            // CAMERA SECTION
+            std::cout << "Section A: Camera (BoatOrbit)\n";
+            std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
+            std::cout << "  Functions: UpdateBoatOrbitCamera (auto orbit)\n";
+            std::cout << "  Orbit radius/height derived from islandTopHeight (lazy init)\n";
+            std::cout << "  Modes: Free-fly (manual WASD) vs BoatOrbit (useAutoCamera, key 3 toggle)\n\n";
+
+            // ISLAND LAYOUT SECTION
+            std::cout << "Section B: Island Layout\n";
+            std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
+            std::cout << "  Functions: InitIslandAssets, BuildIslandSceneGraph, DrawIslandOnWaterSphere\n";
+            std::cout << "  Parts (Spring/Winter) = " << islandSpringParts.size() << " / " << islandWinterParts.size() << "\n";
+            std::cout << "  All parts use fixed local transforms relative to islandRootMatrix; no per-part drift.\n";
+            std::cout << "  Root bobbing amplitude = islandBobAmp, frequency = islandBobHz; tiltDeg = " << islandTiltDeg << "\n\n";
+
+            // WATER / FOAM SECTION
+            std::cout << "Section C: Water / Foam\n";
+            std::cout << "  Files: src/Renderer_NGL/WaterRenderer.cpp, assets/shaders/water_sphere.frag\n";
+            std::cout << "  Uniforms: uBoatWorldPos (islandRootPosition), uFoamRadius, uFoamWidth, uFoamIntensity, uFoamDebug\n";
+            std::cout << "  Defaults: foamRadius ~= 0.15 * waterRadius, foamWidth ~= 0.05 * waterRadius, foamIntensity ~= 0.7\n\n";
+
+            // DAY/NIGHT SECTION
+            std::cout << "Section D: Day/Night Cycle\n";
+            std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
+            std::cout << "  timeOfDay in [0,1): 0=sunrise (east), 0.25=noon, 0.5=sunset (west), 0.75=midnight\n";
+            std::cout << "  SunDir = normalize(east * cos(theta) + up * sin(theta)), theta = 2*pi*timeOfDay\n";
+            std::cout << "  lightHeight = SunDir.y, dayFactor = clamp(lightHeight*0.5+0.5, 0, 1), dayMask = smoothstep(0.1,0.6,dayFactor)\n";
+            std::cout << "  sunIntensity ~ dayMask, moonIntensity ~ (1-dayMask)*0.7 for water and island lighting.\n\n";
+
+            // QUICK TUNING GUIDE
+            std::cout << "Section E: Quick Tuning Guide\n";
+            std::cout << "  Camera: orbit radius (2.0*R), heightOffset (0.3*R), period (20s) in TrackPosition.\n";
+            std::cout << "  Island: bob amplitude/frequency in islandBobAmp / islandBobHz; tilt in islandTiltDeg / islandTiltHz.\n";
+            std::cout << "  Foam: radius/width/intensity via SetBoatFoamParams and shader uniforms uFoamRadius/uFoamWidth/uFoamIntensity.\n";
+            std::cout << "  TimeOfDay: dayNightSpeed controls day length; smoothstep thresholds (0.1,0.6) control transition softness.\n\n";
+
+            reportPrinted = true;
         }
     }
     else {
@@ -2077,9 +2169,17 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
         currentShadingMode = ShadingMode::Textured;
         std::cout << "[Shading] Mode: TEXTURED\n";
     }
+    // [STAGE-K] 3: Toggle Auto Camera (repurposed from shading mode)
     if (kb->KeyTriggered(KEYBOARD_3)) {
-        currentShadingMode = ShadingMode::Lighting;
-        std::cout << "[Shading] Mode: LIGHTING (Phong)\n";
+        useAutoCamera = !useAutoCamera;
+
+        if (!useAutoCamera) {
+            // SWITCH TO MANUAL: current auto camera state is already in camera
+            std::cout << "[CAMERA] Switched to MANUAL mode (WASD to control)\n";
+        } else {
+            std::cout << "[CAMERA] Switched to AUTO ORBIT mode\n";
+        }
+        std::cout << "[CAMERA] Auto = " << (useAutoCamera ? "ON" : "OFF") << std::endl;
     }
 
     // L: Toggle lighting on/off
@@ -2299,6 +2399,12 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
 
 void NclglRenderer::HandleCameraMovement(float msec) {
     if (!camera) return;
+
+    // In auto camera mode, manual camera controls are disabled.
+    // The camera is driven exclusively by UpdateBoatOrbitCamera.
+    if (useAutoCamera) {
+        return;
+    }
 
     Keyboard* kb = Window::GetKeyboard();
     Mouse* mouse = Window::GetMouse();
@@ -2926,6 +3032,8 @@ void NclglRenderer::RenderSkybox() {
         // Bind uniforms
         glUniformMatrix4fv(glGetUniformLocation(prog, "uProj"), 1, false, (float*)&projMatrix);
         glUniformMatrix4fv(glGetUniformLocation(prog, "uView"), 1, false, (float*)&skyView);
+
+        // [STAGE-J] Smooth day/night blend based on continuous timeOfDay (0..1)
         glUniform1f(glGetUniformLocation(prog, "timeOfDay"), timeOfDay);
 
         // Bind day and night cubemaps
@@ -3334,7 +3442,13 @@ void NclglRenderer::InitWaterSystem() {
     // Initialize buoyancy system
     buoyancy->Init(settings.radius, 0.1f);  // radius=1.5, cubeHalfExtent=0.1
 
+    // Water sphere is currently centered at world origin (0,0,0) in world space.
+    // Use a full center vector so future transforms can be accounted for.
+    waterSphereCenter = Vector3(0.0f, 0.0f, 0.0f);
+
     std::cout << "[WATER] Water system initialized successfully\n";
+    std::cout << "[WATER] center = (" << waterSphereCenter.x << "," << waterSphereCenter.y << "," << waterSphereCenter.z
+              << "), radius = " << settings.radius << "\n";
 }
 
 void NclglRenderer::RenderWater() {
@@ -3360,8 +3474,45 @@ void NclglRenderer::RenderWater() {
 
     // Render water with depth mask disabled to prevent "gray sphere" artifacts
     glDepthMask(GL_FALSE);
+
+    // [STAGE-K2] Sun / Moon directional lighting for water sphere
+    Vector3 sunDir = sunWorldPos;
+    if (sunDir.Length() > 0.0f) {
+        sunDir.Normalise();
+    }
+    Vector3 moonDir = moonWorldPos;
+    if (moonDir.Length() > 0.0f) {
+        moonDir.Normalise();
+    }
+
+    // Warm sun and cool moon colors
+    Vector3 sunColor(1.0f, 0.8f, 0.4f);
+    Vector3 moonColor(0.6f, 0.75f, 1.0f);
+
+    // Intensity based on global day/night factor from sun direction
+    float lightHeight = sunDir.y; // dot(sunDir, worldUp)
+    float dayFactor   = ClampValue(lightHeight * 0.5f + 0.5f, 0.0f, 1.0f);
+    float dayMask     = smoothstep(0.1f, 0.6f, dayFactor);
+    float nightMask   = 1.0f - dayMask;
+
+    float sunIntensity  = dayMask;
+    float moonIntensity = nightMask * 0.7f; // Slightly dimmer moon
+
+    // Boat-centered foam parameters (default ring around island root)
+    if (islandRootPosition.x != 0.0f || islandRootPosition.y != 0.0f || islandRootPosition.z != 0.0f) {
+        float R = waterRenderer->GetSettings().radius;
+        float foamRadius   = R * 0.15f;  // around boat
+        float foamWidth    = R * 0.05f;
+        float foamStrength = 0.7f;
+        waterRenderer->SetBoatFoamParams(islandRootPosition, foamRadius, foamWidth, foamStrength, false);
+    }
+
     waterRenderer->Render(viewMatrix, projMatrix, camera->GetPosition(),
-                         irradianceCube, prefilterCube);
+                         irradianceCube, prefilterCube,
+                         sunDir, sunColor,
+                         moonDir, moonColor,
+                         sunIntensity, moonIntensity,
+                         waterSphereCenter.y);
     glDepthMask(GL_TRUE);
 
     // [STAGE-I] Restore culling state
@@ -3577,101 +3728,182 @@ void NclglRenderer::InitIslandAssets() {
     Mesh* winterLadder = LoadIslandOBJ("assets/models/island/winter/ladder.obj");
     Mesh* winterCrate = LoadIslandOBJ("assets/models/island/winter/crate.obj");
     Mesh* winterFlag = LoadIslandOBJ("assets/models/island/winter/flag.obj");
+    Mesh* winterFlowers = LoadIslandOBJ("assets/models/island/winter/flowers.obj");
 
-    // Build Spring scene with local transforms (Kenney-style layered island)
-    std::cout << "[ISLAND] Building spring scene graph..." << std::endl;
+    // Rebuild shared layout for spring & winter
+    islandSpringParts.clear();
+    islandWinterParts.clear();
+
+    std::cout << "[ISLAND] Building SPRING island scene graph..." << std::endl;
+
+    // 1) Main core platform (big grass block)
     if (springBlockLarge) {
-        islandSpringParts.push_back({springBlockLarge,
-            Matrix4::Translation(Vector3(0, 0, 0)) * Matrix4::Scale(Vector3(1.2f, 1.0f, 1.2f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.0f, 0.0f, 0.0f)) *
+            Matrix4::Scale(Vector3(1.2f, 1.0f, 1.2f));
+        islandSpringParts.push_back({ springBlockLarge, m });
     }
+
+    // 2) Side lower platform
     if (springBlockLow) {
-        islandSpringParts.push_back({springBlockLow,
-            Matrix4::Translation(Vector3(1.2f, -0.4f, 0.0f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(1.2f, 0.2f, 0.0f));
+        islandSpringParts.push_back({ springBlockLow, m });
     }
+
+    // 3) Bottom overhang edge
     if (springOverhangEdge) {
-        islandSpringParts.push_back({springOverhangEdge,
-            Matrix4::Translation(Vector3(0, -0.8f, 1.0f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.0f, 0.4f, 1.0f));
+        islandSpringParts.push_back({ springOverhangEdge, m });
     }
+
+    // 4) Bottom overhang corner
     if (springOverhangCorner) {
-        islandSpringParts.push_back({springOverhangCorner,
-            Matrix4::Translation(Vector3(0, -0.8f, -1.0f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.0f, 0.4f, -1.0f));
+        islandSpringParts.push_back({ springOverhangCorner, m });
     }
+
+    // 5) Rocks at the base
     if (springRocks) {
-        islandSpringParts.push_back({springRocks,
-            Matrix4::Translation(Vector3(-1.0f, -0.2f, 0.7f))});
+        Matrix4 rock =
+            Matrix4::Translation(Vector3(0.15f, 1.10f, -0.15f)) *
+            Matrix4::Scale(Vector3(0.55f, 0.55f, 0.55f));
+        islandSpringParts.push_back({ springRocks, rock });
     }
+
+    // 6) Tree (left back)
     if (springTree) {
-        islandSpringParts.push_back({springTree,
-            Matrix4::Translation(Vector3(-0.9f, 0.6f, -0.7f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(-0.9f, 0.6f, -0.7f));
+        islandSpringParts.push_back({ springTree, m });
     }
+
+    // 7) Pine tree (right front)
     if (springTreePine) {
-        islandSpringParts.push_back({springTreePine,
-            Matrix4::Translation(Vector3(0.9f, 0.6f, 0.7f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.9f, 0.6f, 0.7f));
+        islandSpringParts.push_back({ springTreePine, m });
     }
+
+    // 8) Flowers / small decoration on top
     if (springFlowers) {
-        islandSpringParts.push_back({springFlowers,
-            Matrix4::Translation(Vector3(0, 0.5f, 0.6f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.0f, 0.5f, 0.6f));
+        islandSpringParts.push_back({ springFlowers, m });
     }
+
+    // 9) Ladder
     if (springLadder) {
-        islandSpringParts.push_back({springLadder,
-            Matrix4::Translation(Vector3(1.0f, -0.2f, 0.0f)) *
-            Matrix4::Rotation(15.0f * 3.14159f / 180.0f, Vector3(0, 0, 1))});
+        Matrix4 ladder =
+            Matrix4::Translation(Vector3(1.00f, 0.85f, 0.28f)) *
+            Matrix4::Rotation(22.0f, Vector3(0.0f, 0.0f, 1.0f));
+        islandSpringParts.push_back({ springLadder, ladder });
     }
+
+    // 10) Crate (box)
     if (springCrate) {
-        islandSpringParts.push_back({springCrate,
-            Matrix4::Translation(Vector3(0.7f, 0.6f, -0.5f))});
+        Matrix4 box =
+            Matrix4::Translation(Vector3(-0.25f, 0.55f, 0.20f)) *
+            Matrix4::Scale(Vector3(0.45f, 0.45f, 0.45f));
+        islandSpringParts.push_back({ springCrate, box });
     }
+
+    // 11) Flag
     if (springFlag) {
-        islandSpringParts.push_back({springFlag,
-            Matrix4::Translation(Vector3(0.8f, 0.8f, -0.6f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.8f, 0.8f, -0.6f));
+        islandSpringParts.push_back({ springFlag, m });
     }
 
-    // Build Winter scene with local transforms
-    std::cout << "[ISLAND] Building winter scene graph..." << std::endl;
+    std::cout << "[ISLAND] Building WINTER island scene graph..." << std::endl;
+
+    // 1) Main core platform (snow version)
     if (winterBlockLarge) {
-        islandWinterParts.push_back({winterBlockLarge,
-            Matrix4::Translation(Vector3(0, 0, 0)) * Matrix4::Scale(Vector3(1.2f, 1.0f, 1.2f))});
-    }
-    if (winterBlockLow) {
-        islandWinterParts.push_back({winterBlockLow,
-            Matrix4::Translation(Vector3(1.2f, -0.4f, 0.0f))});
-    }
-    if (winterOverhangEdge) {
-        islandWinterParts.push_back({winterOverhangEdge,
-            Matrix4::Translation(Vector3(0, -0.8f, 1.0f))});
-    }
-    if (winterOverhangCorner) {
-        islandWinterParts.push_back({winterOverhangCorner,
-            Matrix4::Translation(Vector3(0, -0.8f, -1.0f))});
-    }
-    if (winterRocks) {
-        islandWinterParts.push_back({winterRocks,
-            Matrix4::Translation(Vector3(-1.0f, -0.2f, 0.7f))});
-    }
-    if (winterTreeSnow) {
-        islandWinterParts.push_back({winterTreeSnow,
-            Matrix4::Translation(Vector3(-0.9f, 0.6f, -0.7f))});
-    }
-    if (winterTreePineSnow) {
-        islandWinterParts.push_back({winterTreePineSnow,
-            Matrix4::Translation(Vector3(0.9f, 0.6f, 0.7f))});
-    }
-    if (winterLadder) {
-        islandWinterParts.push_back({winterLadder,
-            Matrix4::Translation(Vector3(1.0f, -0.2f, 0.0f)) *
-            Matrix4::Rotation(15.0f * 3.14159f / 180.0f, Vector3(0, 0, 1))});
-    }
-    if (winterCrate) {
-        islandWinterParts.push_back({winterCrate,
-            Matrix4::Translation(Vector3(0.7f, 0.6f, -0.5f))});
-    }
-    if (winterFlag) {
-        islandWinterParts.push_back({winterFlag,
-            Matrix4::Translation(Vector3(0.8f, 0.8f, -0.6f))});
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.0f, 0.0f, 0.0f)) *
+            Matrix4::Scale(Vector3(1.2f, 1.0f, 1.2f));
+        islandWinterParts.push_back({ winterBlockLarge, m });
     }
 
-    std::cout << "[ISLAND] spring count = " << islandSpringParts.size() << std::endl;
-    std::cout << "[ISLAND] winter count = " << islandWinterParts.size() << std::endl;
+    // 2) Side lower platform
+    if (winterBlockLow) {
+        Matrix4 m =
+            Matrix4::Translation(Vector3(1.2f, 0.2f, 0.0f));
+        islandWinterParts.push_back({ winterBlockLow, m });
+    }
+
+    // 3) Bottom overhang edge
+    if (winterOverhangEdge) {
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.0f, 0.4f, 1.0f));
+        islandWinterParts.push_back({ winterOverhangEdge, m });
+    }
+
+    // 4) Bottom overhang corner
+    if (winterOverhangCorner) {
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.0f, 0.4f, -1.0f));
+        islandWinterParts.push_back({ winterOverhangCorner, m });
+    }
+
+    // 5) Rocks
+    if (winterRocks) {
+        Matrix4 rock =
+            Matrix4::Translation(Vector3(0.15f, 1.10f, -0.15f)) *
+            Matrix4::Scale(Vector3(0.55f, 0.55f, 0.55f));
+        islandWinterParts.push_back({ winterRocks, rock });
+    }
+
+    // 6) Tree (snow)
+    if (winterTreeSnow) {
+        Matrix4 m =
+            Matrix4::Translation(Vector3(-0.9f, 0.6f, -0.7f));
+        islandWinterParts.push_back({ winterTreeSnow, m });
+    }
+
+    // 7) Pine tree (snow)
+    if (winterTreePineSnow) {
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.9f, 0.6f, 0.7f));
+        islandWinterParts.push_back({ winterTreePineSnow, m });
+    }
+
+    // 8) Flowers / snow decoration
+    if (winterFlowers) {
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.0f, 0.5f, 0.6f));
+        islandWinterParts.push_back({ winterFlowers, m });
+    }
+
+    // 9) Ladder (snow)
+    if (winterLadder) {
+        Matrix4 ladder =
+            Matrix4::Translation(Vector3(1.00f, 0.85f, 0.28f)) *
+            Matrix4::Rotation(22.0f, Vector3(0.0f, 0.0f, 1.0f));
+        islandWinterParts.push_back({ winterLadder, ladder });
+    }
+
+    // 10) Crate (snow box)
+    if (winterCrate) {
+        Matrix4 box =
+            Matrix4::Translation(Vector3(-0.25f, 0.55f, 0.20f)) *
+            Matrix4::Scale(Vector3(0.45f, 0.45f, 0.45f));
+        islandWinterParts.push_back({ winterCrate, box });
+    }
+
+    // 11) Flag (snow)
+    if (winterFlag) {
+        Matrix4 m =
+            Matrix4::Translation(Vector3(0.8f, 0.8f, -0.6f));
+        islandWinterParts.push_back({ winterFlag, m });
+    }
+
+    std::cout << "[ISLAND] Scene graph built: springParts="
+              << islandSpringParts.size()
+              << " winterParts=" << islandWinterParts.size()
+              << std::endl;
 
     islandAssetsLoaded = true;
     std::cout << "=== [ISLAND] Island Assets Init Complete ===" << std::endl;
@@ -3705,32 +3937,39 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
         return;
     }
 
-    // Update island animation time
-    islandGlobalTime += dt;
+    // Update island wobble phase (single unified parameter)
+    islandWobbleTime += dt;
 
     // Calculate island position and animation
-    const float t = islandGlobalTime;
-    const float R = 1.5f;  // Water sphere radius
+    const float t = islandWobbleTime;
+
+    // Use configured water radius if available
+    float R = 1.5f;  // Water sphere radius
+    if (waterRenderer) {
+        R = waterRenderer->GetSettings().radius;
+    }
     const float pi = 3.14159265359f;
 
-    // Stage G: Clearly visible bobbing animation
-    const float bobAmp = 0.05f;  // 5% of radius (~0.075 units) - clearly visible
-    const float bobHz = 0.12f;   // ~8.3 second period - much faster
+    // Stage K polish: subtle, physically-plausible wobble driven by single phase t
+    const float bobAmp = islandBobAmp;   // fraction of radius (~0.02)
+    const float bobHz  = islandBobHz;    // 0.2-0.5 Hz range
     const float bobOffset = bobAmp * R * sinf(2.0f * pi * bobHz * t);
 
     // ✅ 沉入水面的偏移（负值，向下压）
     const float submergeOffset = -islandSubmergeDepth * R;
 
     // ✅ 最终高度：水球顶部 + baseLift*半径 + 起伏偏移 + 沉入偏移 + 微调偏移
-    const float y = R + islandBaseLift * R + bobOffset + submergeOffset + islandContactTweak;
+    const float surfaceTopY = waterSphereCenter.y + R;
+    const float y = surfaceTopY + islandBaseLift * R + bobOffset + submergeOffset + islandContactTweak;
     Vector3 islandPos = Vector3(0, y, 0);
+    islandTopHeight = 1.2f * R; // approximate top platform height for camera framing
 
     if (firstRun || diagTimer >= 2.0f) {
         std::cout << "=== [ISLAND][CONTACT] Island-Water Contact ===" << std::endl;
 
-        float diff = y - R;  // Difference between island center and water surface
+        float diff = y - surfaceTopY;  // Difference between island center and water surface
 
-        std::cout << "[ISLAND][CONTACT] surfaceTop=" << R
+        std::cout << "[ISLAND][CONTACT] surfaceTop=" << surfaceTopY
                   << " | islandCenterY=" << y
                   << " | diff(center - surface)=" << diff << std::endl;
         std::cout << "[ISLAND][CONTACT] baseLift=" << islandBaseLift << " (*R=" << (islandBaseLift * R) << ")"
@@ -3739,7 +3978,7 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
                   << " | bob=" << bobOffset
                   << " | scale=" << islandScale << std::endl;
 
-        float penetration = R - y;
+        float penetration = surfaceTopY - y;
         if (penetration > 0) {
             std::cout << "[ISLAND][CONTACT] ✅ Island penetrates water surface by " << penetration << " units (GOOD - looks floating)" << std::endl;
         } else {
@@ -3747,6 +3986,15 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
         }
 
         diagTimer = 0.0f;  // Reset timer
+
+        // One-time diagnostic summary of rebuilt island layout
+        static bool layoutLogged = false;
+        if (!layoutLogged) {
+            std::cout << "[ISLAND] Rebuilt island layout. blocksSpring=" << islandSpringParts.size()
+                      << ", blocksWinter=" << islandWinterParts.size()
+                      << ", rootPos=(" << islandPos.x << "," << islandPos.y << "," << islandPos.z << ")\n";
+            layoutLogged = true;
+        }
     }
 
     // Stage G: More visible tilt (~1.2 degrees)
@@ -3772,7 +4020,8 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
     Matrix4 T = Matrix4::Translation(islandPos);
 
     // ✅ 最终矩阵：先缩放，再旋转，最后平移
-    Matrix4 islandRoot = T * R_mat * S;
+    islandRootPosition = islandPos;
+    islandRootMatrix   = T * R_mat * S;
 
     // Stage G: Log bobbing motion
     static int bobFrame = 0;
@@ -3789,6 +4038,54 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
     }
 
     glUseProgram(shader->GetProgram());
+
+    // [STAGE-K2] Update sun/moon lighting uniforms for island shader (VertexColor)
+    Vector3 sunDir = sunWorldPos;
+    if (sunDir.Length() > 0.0f) {
+        sunDir.Normalise();
+    }
+    Vector3 moonDir = moonWorldPos;
+    if (moonDir.Length() > 0.0f) {
+        moonDir.Normalise();
+    }
+
+    Vector3 sunColor(1.0f, 0.8f, 0.4f);
+    Vector3 moonColor(0.6f, 0.75f, 1.0f);
+
+    // Lighting intensity based on global day/night factor from sun direction
+    float lightHeightIsland = sunDir.y;
+    float dayFactorIsland   = ClampValue(lightHeightIsland * 0.5f + 0.5f, 0.0f, 1.0f);
+    float dayMaskIsland     = smoothstep(0.1f, 0.6f, dayFactorIsland);
+    float nightMaskIsland   = 1.0f - dayMaskIsland;
+
+    float sunIntensity = dayMaskIsland;
+    float moonIntensity = nightMaskIsland * 0.7f;
+
+    GLint locSunDir = glGetUniformLocation(shader->GetProgram(), "uSunDir");
+    GLint locSunColor = glGetUniformLocation(shader->GetProgram(), "uSunColor");
+    GLint locSunIntensity = glGetUniformLocation(shader->GetProgram(), "uSunIntensity");
+    GLint locMoonDir = glGetUniformLocation(shader->GetProgram(), "uMoonDir");
+    GLint locMoonColor = glGetUniformLocation(shader->GetProgram(), "uMoonColor");
+    GLint locMoonIntensity = glGetUniformLocation(shader->GetProgram(), "uMoonIntensity");
+
+    if (locSunDir >= 0) {
+        glUniform3f(locSunDir, sunDir.x, sunDir.y, sunDir.z);
+    }
+    if (locSunColor >= 0) {
+        glUniform3f(locSunColor, sunColor.x, sunColor.y, sunColor.z);
+    }
+    if (locSunIntensity >= 0) {
+        glUniform1f(locSunIntensity, sunIntensity);
+    }
+    if (locMoonDir >= 0) {
+        glUniform3f(locMoonDir, moonDir.x, moonDir.y, moonDir.z);
+    }
+    if (locMoonColor >= 0) {
+        glUniform3f(locMoonColor, moonColor.x, moonColor.y, moonColor.z);
+    }
+    if (locMoonIntensity >= 0) {
+        glUniform1f(locMoonIntensity, moonIntensity);
+    }
 
     if (firstRun || diagTimer >= 2.0f) {
         GLint prog = 0;
@@ -3853,7 +4150,7 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
     int drawnCount = 0;
     for (const IslandPart& part : *currentIslandParts) {
         if (part.mesh) {
-            Matrix4 model = islandRoot * part.localTransform;
+            Matrix4 model = islandRootMatrix * part.localTransform;
             glUniformMatrix4fv(glGetUniformLocation(shader->GetProgram(), "modelMatrix"), 1, false, model.values);
             part.mesh->Draw();
             drawnCount++;
@@ -3869,7 +4166,7 @@ void NclglRenderer::DrawIslandOnWaterSphere(float dt) {
         // Re-draw all island parts with normal colors
         for (const IslandPart& part : *currentIslandParts) {
             if (part.mesh) {
-                Matrix4 model = islandRoot * part.localTransform;
+                Matrix4 model = islandRootMatrix * part.localTransform;
                 glUniformMatrix4fv(glGetUniformLocation(normalDebugShader->GetProgram(), "modelMatrix"), 1, false, model.values);
                 part.mesh->Draw();
             }
@@ -4287,31 +4584,37 @@ void NclglRenderer::DrawWinterSnow() {
 void NclglRenderer::UpdateTimeOfDay(float dt) {
     if (autoTimeTransition) {
         timeOfDay += dt * dayNightSpeed;
-        if (timeOfDay > 1.0f) {
+        if (timeOfDay >= 1.0f) {
             timeOfDay -= 1.0f; // loop 0..1
         }
     }
 
-    // Update celestial body positions based on timeOfDay
+    // Classic east-west sun orbit around waterSphereCenter
     const float PI = 3.14159265359f;
-    float sunAngle = timeOfDay * 2.0f * PI;
+    float theta = 2.0f * PI * timeOfDay;
 
-    // Diagonal orbit calculation
-    // Combination of vertical (Y) and diagonal XZ direction
-    Vector3 up = Vector3(0, 1, 0);
-    Vector3 diag = Vector3(1, 0, 1);
-    diag.Normalise();
+    Vector3 worldUp(0.0f, 1.0f, 0.0f);
+    Vector3 east(1.0f, 0.0f, 0.0f);
 
-    // Lambda for orbit position calculation
-    auto OrbitPos = [&](float angle, float radius) -> Vector3 {
-        Vector3 dir = up * cosf(angle) + diag * sinf(angle);
-        dir.Normalise();
-        return dir * radius;
-    };
+    // Sun direction on a vertical plane aligned east-west
+    Vector3 sunDir = east * cosf(theta) + worldUp * sinf(theta);
+    sunDir.Normalise();
 
-    // Sun and moon are on opposite sides of the orbit
-    sunWorldPos = OrbitPos(sunAngle, sunBody.orbitRadius);
-    moonWorldPos = OrbitPos(sunAngle + PI, moonBody.orbitRadius);
+    sunWorldPos  = waterSphereCenter + sunDir * sunBody.orbitRadius;
+    moonWorldPos = waterSphereCenter - sunDir * moonBody.orbitRadius; // opposite side
+
+    // Day/night factor based on sun height relative to world up
+    float lightHeight = sunDir.y; // dot(sunDir, worldUp) since both are normalized
+    float dayFactor   = ClampValue(lightHeight * 0.5f + 0.5f, 0.0f, 1.0f); // [-1,1] -> [0,1]
+    float dayMask     = smoothstep(0.1f, 0.6f, dayFactor);
+
+    prevIsDay = isDay;
+    isDay = (dayMask > 0.5f);
+
+    if (isDay != prevIsDay) {
+        std::cout << "[TIME] DayNightChange state=" << (isDay ? "DAY" : "NIGHT")
+                  << " timeOfDay=" << timeOfDay << "\n";
+    }
 }
 
 // ============================================================================
@@ -4439,4 +4742,119 @@ GLuint NclglRenderer::CreateCubeMapFromVerticalCross(const std::string& filename
               << ", id = " << texID << std::endl;
 
     return texID;
+}
+
+// ============================================================================
+// [STAGE-K] AUTO CAMERA TRACK
+// ============================================================================
+
+Vector3 NclglRenderer::TrackPosition(float t) {
+    // BoatOrbit camera: orbit around the island "boat" center.
+    const float PI = 3.14159265359f;
+
+    // Use configured water radius if available
+    float waterRadius = 1.5f;
+    if (waterRenderer) {
+        waterRadius = waterRenderer->GetSettings().radius;
+    }
+
+    // Approximate island top height in world units
+    float topHeight = islandTopHeight;
+    if (topHeight <= 0.0f) {
+        topHeight = waterRadius; // fallback if not configured
+    }
+
+    // Camera subject: roughly middle of the main top platform
+    Vector3 boatCenter = islandRootPosition + Vector3(0.0f, 0.5f * topHeight, 0.0f);
+
+    float orbitRadius = waterRadius * 2.0f;   // BoatOrbit radius
+    float orbitPeriod = 20.0f;                // seconds per full orbit
+    float angle       = 2.0f * PI * t / orbitPeriod;
+
+    float x = boatCenter.x + cosf(angle) * orbitRadius;
+    float z = boatCenter.z + sinf(angle) * orbitRadius;
+
+    // Height: slightly above boat center, with a gentle bob
+    float baseHeight  = boatCenter.y + 0.3f * waterRadius;
+    float heightAmp   = 0.15f * waterRadius;
+    float y           = baseHeight + heightAmp * sinf(angle * 0.6f);
+
+    return Vector3(x, y, z);
+}
+
+Vector3 NclglRenderer::TrackLookAt() {
+    // BoatOrbit camera always looks at boatCenter
+    float waterRadius = 1.5f;
+    if (waterRenderer) {
+        waterRadius = waterRenderer->GetSettings().radius;
+    }
+
+    float topHeight = islandTopHeight;
+    if (topHeight <= 0.0f) {
+        topHeight = waterRadius;
+    }
+
+    Vector3 boatCenter = islandRootPosition + Vector3(0.0f, 0.5f * topHeight, 0.0f);
+    return boatCenter;
+}
+
+void NclglRenderer::UpdateAutoCamera(float dt) {
+    // Legacy auto camera disabled; use UpdateBoatOrbitCamera instead.
+    (void)dt;
+}
+
+void NclglRenderer::UpdateBoatOrbitCamera(float dt) {
+    if (!useAutoCamera || !camera || debugSnowOnlyMode) {
+        return; // manual camera mode, no camera, or snow-only debug mode
+    }
+
+    // 1) Target point: center of the island "boat"
+    // Aim a bit below the top so we see more of the island sides
+    Vector3 boatCenter = islandRootPosition + Vector3(0.0f, 0.35f * islandTopHeight, 0.0f);
+
+    // 2) Lazy init of orbit radius / height, based on island size
+    if (autoCamOrbitRadius <= 0.0f) {
+        float R = 1.5f;
+        if (waterRenderer) {
+            R = waterRenderer->GetSettings().radius;
+        }
+
+        // Use the water radius as a stable scale reference.
+        // A slightly further radius with modest height gives a comfy 3/4 view.
+        autoCamOrbitRadius  = 1.3f * R;
+        autoCamHeightOffset = 0.22f * R;
+
+        std::cout << "[CAMERA] BoatOrbit initialized (retuned): radius="
+                  << autoCamOrbitRadius
+                  << ", heightOffset=" << autoCamHeightOffset
+                  << ", angularSpeed=" << autoCamAngularSpeed << " rad/s\n";
+    }
+
+    // 3) Advance angle
+    autoCamAngle += autoCamAngularSpeed * dt;
+    const float twoPI = 2.0f * 3.14159265359f;
+    if (autoCamAngle > twoPI) {
+        autoCamAngle -= twoPI;
+    }
+
+    // 4) Compute orbit position on a horizontal circle around the island
+    float cx = boatCenter.x + autoCamOrbitRadius * cosf(autoCamAngle);
+    float cz = boatCenter.z + autoCamOrbitRadius * sinf(autoCamAngle);
+    float cy = boatCenter.y + autoCamHeightOffset;
+    Vector3 camPosWorld(cx, cy, cz);
+
+    camera->SetPosition(camPosWorld);
+    camPos = camPosWorld;
+
+    // 5) Look at the island center and update yaw/pitch
+    Vector3 lookDir = boatCenter - camPosWorld;
+    lookDir.Normalise();
+
+    float yaw   = RadiansToDegrees(atan2f(-lookDir.x, -lookDir.z));
+    float pitch = RadiansToDegrees(asinf(lookDir.y));
+
+    camera->SetYaw(yaw);
+    camera->SetPitch(pitch);
+    camYaw = yaw;
+    camPitch = pitch;
 }

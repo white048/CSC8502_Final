@@ -229,6 +229,19 @@ protected:
     Shader* celestialShader;     // Toon shader for sun/moon
     UnitCube* unitCube;          // Unit cube for skybox and IBL capture
 
+    // [STAGE-K] Day/Night Switch
+    bool isDay;                  // Current day/night state (driven by sun direction / timeOfDay)
+    bool prevIsDay;              // Previous frame state for detecting transitions
+    GLuint currentCubeMap;       // Currently active skybox (cubeMapDay or cubeMapNight)
+
+    // [STAGE-K] Auto Camera Track
+    bool useAutoCamera;          // Auto camera track mode (key 3 toggle)
+    float camTrackT;             // Time parameter for camera track path
+    float autoCamAngle;          // current orbit angle in radians
+    float autoCamOrbitRadius;    // orbit radius around island
+    float autoCamHeightOffset;   // camera height above island center
+    float autoCamAngularSpeed;   // radians per second
+
     // glTF Model System
     bool    renderHelmet;        // Toggle to render DamagedHelmet (key 5)
     Mesh*   helmetMesh;          // DamagedHelmet mesh (raw pointer into helmetScene)
@@ -279,6 +292,7 @@ protected:
     bool waterWireframe;         // Water wireframe mode (H key)
     bool waterDebugFlat;         // Water flat shading debug (J key)
     bool waterSphereNoCull;      // [STAGE-I] Disable culling for water sphere (F10)
+    Vector3 waterSphereCenter;   // World-space center of water sphere (for foam/equator/camera)
     void InitWaterSystem();
     void RenderWater();
     void ShutdownWaterSystem();
@@ -314,6 +328,10 @@ protected:
     float islandYawDegPerSec;    // Rotation speed (deg/sec)
     float islandYawAccumulator;  // Accumulated yaw rotation
     float islandGlobalTime;      // Time accumulator for island animations
+    float islandWobbleTime;      // Unified phase parameter for wobble
+    Vector3 islandRootPosition;  // World-space root position of the island "boat"
+    Matrix4 islandRootMatrix;    // World-space root transform (T * R * S)
+    float   islandTopHeight;     // Approximate height of top platform (world units)
 
     // Normal visualization
     bool showNormals;            // Toggle normal visualization (N key)
@@ -360,4 +378,10 @@ protected:
     GLuint CreateCubeMapFromVerticalCross(const std::string& filename);  // Load cross PNG to cubemap
     void UpdateTimeOfDay(float dt);          // Update time-of-day with auto-transition
     void DrawCelestialBodies();              // Render sun and moon orbiting the water sphere
+
+    // [STAGE-K] Auto Camera Track
+    Vector3 TrackPosition(float t);          // Compute camera position on track path
+    Vector3 TrackLookAt();                   // Get camera look-at target for auto track
+    void UpdateAutoCamera(float dt);         // Update auto camera track
+    void UpdateBoatOrbitCamera(float dt);    // New simple orbit camera around island
 };

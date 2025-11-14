@@ -12,6 +12,11 @@ WaterRenderer::WaterRenderer()
     , wireframeMode(false)
     , debugFlatMode(false)
     , initialized(false)
+    , boatWorldPos(0.0f, 0.0f, 0.0f)
+    , foamRadius(0.0f)
+    , foamWidth(0.0f)
+    , foamIntensity(0.7f)
+    , foamDebug(0)
 {
 }
 
@@ -96,6 +101,16 @@ Mesh* WaterRenderer::CreateSphereMesh(float radius, int segments, int rings) {
     return mesh;
 }
 
+void WaterRenderer::SetBoatFoamParams(const Vector3& boatPos,
+                                      float radius, float width,
+                                      float intensity, bool debugMask) {
+    boatWorldPos  = boatPos;
+    foamRadius    = radius;
+    foamWidth     = width;
+    foamIntensity = intensity;
+    foamDebug     = debugMask ? 1 : 0;
+}
+
 bool WaterRenderer::Init(const std::string& normalMap1Path, const std::string& normalMap2Path) {
     std::cout << "[WATER] Initializing water renderer...\n";
 
@@ -168,7 +183,11 @@ void WaterRenderer::Update(float deltaTime) {
 }
 
 void WaterRenderer::Render(const Matrix4& viewMatrix, const Matrix4& projMatrix,
-                           const Vector3& cameraPos, GLuint irradianceMap, GLuint prefilterMap) {
+                           const Vector3& cameraPos, GLuint irradianceMap, GLuint prefilterMap,
+                           const Vector3& sunDir, const Vector3& sunColor,
+                           const Vector3& moonDir, const Vector3& moonColor,
+                           float sunIntensity, float moonIntensity,
+                           float waterCenterY) {
     if (!initialized || !waterShader || !sphereMesh) {
         return;
     }
@@ -194,6 +213,34 @@ void WaterRenderer::Render(const Matrix4& viewMatrix, const Matrix4& projMatrix,
     // Set camera position
     glUniform3f(glGetUniformLocation(waterShader->GetProgram(), "cameraPos"),
                 cameraPos.x, cameraPos.y, cameraPos.z);
+
+    // Foam band placement relative to water sphere center
+    glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uWaterCenterY"), waterCenterY);
+    float foamThickness = settings.radius * 0.07f; // Slightly wider band for clearer visibility
+    glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uFoamThickness"), foamThickness);
+
+    // Boat-centered foam parameters
+    glUniform3f(glGetUniformLocation(waterShader->GetProgram(), "uBoatWorldPos"),
+                boatWorldPos.x, boatWorldPos.y, boatWorldPos.z);
+    glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uFoamRadius"), foamRadius);
+    glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uFoamWidth"), foamWidth);
+    glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uFoamIntensity"), foamIntensity);
+    glUniform1i(glGetUniformLocation(waterShader->GetProgram(), "uFoamDebug"), foamDebug);
+
+    // Sun / Moon directional lighting parameters
+    glUniform3f(glGetUniformLocation(waterShader->GetProgram(), "uSunDir"),
+                sunDir.x, sunDir.y, sunDir.z);
+    glUniform3f(glGetUniformLocation(waterShader->GetProgram(), "uSunColor"),
+                sunColor.x, sunColor.y, sunColor.z);
+    glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uSunIntensity"),
+                sunIntensity);
+
+    glUniform3f(glGetUniformLocation(waterShader->GetProgram(), "uMoonDir"),
+                moonDir.x, moonDir.y, moonDir.z);
+    glUniform3f(glGetUniformLocation(waterShader->GetProgram(), "uMoonColor"),
+                moonColor.x, moonColor.y, moonColor.z);
+    glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uMoonIntensity"),
+                moonIntensity);
 
     // Set water settings
     glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uRadius"), settings.radius);

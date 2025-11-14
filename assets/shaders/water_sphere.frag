@@ -29,6 +29,25 @@ uniform vec3 uAbsorbCoeff;
 // Debug
 uniform int uDebugFlat;
 
+// Water sphere center & foam band parameters
+uniform float uWaterCenterY;
+uniform float uFoamThickness;
+
+// Boat-centered foam ring around island "boat"
+uniform vec3  uBoatWorldPos;
+uniform float uFoamRadius;
+uniform float uFoamWidth;
+uniform float uFoamIntensity;
+uniform int   uFoamDebug;
+
+// Sun / Moon directional lighting (Stage K2)
+uniform vec3 uSunDir;       // Direction from origin towards sun
+uniform vec3 uSunColor;     // Warm sun color
+uniform float uSunIntensity;
+uniform vec3 uMoonDir;      // Direction from origin towards moon
+uniform vec3 uMoonColor;    // Cool moon color
+uniform float uMoonIntensity;
+
 const float PI = 3.14159265359;
 
 // ============================================================================
@@ -140,9 +159,57 @@ void main() {
     // Mix reflection and refraction based on Fresnel
     vec3 color = mix(refractionColor, reflectionColor, fresnel);
 
+    // [STAGE-K2] Add direct specular highlights from sun and moon
+    vec3 Lsun = normalize(uSunDir);
+    vec3 Lmoon = normalize(uMoonDir);
+
+    float NdotLsun = max(dot(N, Lsun), 0.0);
+    float NdotLmoon = max(dot(N, Lmoon), 0.0);
+
+    // Blinn-Phong specular for crisp highlights on water
+    vec3 Hsun = normalize(Lsun + V);
+    vec3 Hmoon = normalize(Lmoon + V);
+    float specSun = pow(max(dot(N, Hsun), 0.0), 96.0);
+    float specMoon = pow(max(dot(N, Hmoon), 0.0), 64.0);
+
+    vec3 sunLight = (NdotLsun * 0.4 + specSun) * uSunColor * uSunIntensity;
+    vec3 moonLight = (NdotLmoon * 0.25 + specMoon * 0.8) * uMoonColor * uMoonIntensity;
+
+    color += sunLight + moonLight;
+
     // Optional: add micro-foam at grazing angles
     float foam = pow(1.0 - NdotV, 4.0) * 0.1;
     color += vec3(foam);
+
+    // [STAGE-K4] Lightweight foam band near water / island intersection
+    const vec3 FOAM_COLOR = vec3(0.95, 0.98, 1.0);
+    // Position relative to water sphere center
+    float relY = vWorldPos.y - uWaterCenterY;
+    float bandStart = uRadius - uFoamThickness;
+    float bandEnd   = uRadius + uFoamThickness;
+    float foamBand = smoothstep(bandStart, bandEnd, relY);
+    color = mix(color, FOAM_COLOR, foamBand * 0.6);
+
+    // Boat-centered foam / wave ring around island "boat"
+    vec2 pXZ    = vWorldPos.xz;
+    vec2 boatXZ = uBoatWorldPos.xz;
+    float d     = length(pXZ - boatXZ);
+    float ringInner = uFoamRadius - uFoamWidth;
+    float ringOuter = uFoamRadius + uFoamWidth;
+    float ringMask  = 1.0 - smoothstep(ringInner, ringOuter, d);
+
+    // Subtle temporal wobble to keep foam lively
+    float wobble = 1.0 + 0.1 * sin(uTime * 0.5 + d * 0.3);
+    float foamMask = clamp(ringMask * wobble, 0.0, 1.0);
+
+    vec3 boatFoamColor = vec3(0.95, 0.97, 1.0);
+    color = mix(color, boatFoamColor, foamMask * uFoamIntensity);
+
+    // Optional debug: visualize foam mask only
+    if (uFoamDebug == 1) {
+        FragColor = vec4(vec3(foamMask), 1.0);
+        return;
+    }
 
     // Output with slight transparency
     float alpha = mix(0.9, 1.0, fresnel);  // More opaque at grazing angles

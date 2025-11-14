@@ -40,7 +40,16 @@ public:
 
     // Render the water sphere
     void Render(const Matrix4& viewMatrix, const Matrix4& projMatrix,
-                const Vector3& cameraPos, GLuint irradianceMap, GLuint prefilterMap);
+                const Vector3& cameraPos, GLuint irradianceMap, GLuint prefilterMap,
+                const Vector3& sunDir, const Vector3& sunColor,
+                const Vector3& moonDir, const Vector3& moonColor,
+                float sunIntensity, float moonIntensity,
+                float waterCenterY);
+
+    // Boat-centered foam parameters (around island "boat")
+    void SetBoatFoamParams(const Vector3& boatPos,
+                           float radius, float width,
+                           float intensity, bool debugMask);
 
     // Update animation time
     void Update(float deltaTime);
@@ -73,4 +82,11 @@ private:
     bool wireframeMode;
     bool debugFlatMode;
     bool initialized;
+
+    // Boat foam state
+    Vector3 boatWorldPos;
+    float   foamRadius;
+    float   foamWidth;
+    float   foamIntensity;
+    int     foamDebug;
 };
