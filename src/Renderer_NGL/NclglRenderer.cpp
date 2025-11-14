@@ -2136,6 +2136,11 @@ void NclglRenderer::HandleKeyboardInput(float msec) {
     Keyboard* kb = Window::GetKeyboard();
     if (!kb) return;
 
+    // F11: Toggle borderless fullscreen
+    if (kb->KeyTriggered(KEYBOARD_F11)) {
+        window.ToggleFullScreen();
+    }
+
     // F1: Toggle wireframe mode
     if (kb->KeyTriggered(KEYBOARD_F1)) {
         wireframeMode = !wireframeMode;

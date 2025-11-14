@@ -71,6 +71,7 @@ protected:
 	bool				forceQuit;
 	bool				init;
 	bool				fullScreen;
+	bool				isFullScreen;
 	bool				lockMouse;
 	bool				showMouse;
 	bool				mouseLeftWindow;
@@ -80,4 +81,12 @@ protected:
 	Vector2				size;
 
 	std::string			windowTitle;
+
+	RECT				windowedRect;
+
+public:
+	// Toggle between windowed and borderless fullscreen (F11)
+	void ToggleFullScreen();
+
+	bool IsFullScreen() const { return isFullScreen; }
 };

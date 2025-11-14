@@ -11,6 +11,7 @@ Window::Window(std::string title, int sizeX, int sizeY, bool fullScreen)	{
 	window			= this;
 	forceQuit		= false;
 	init			= false;
+	isFullScreen    = false;
 	mouseLeftWindow	= false;
 	lockMouse		= false;
 	showMouse		= true;
@@ -73,10 +74,14 @@ Window::Window(std::string title, int sizeX, int sizeY, bool fullScreen)	{
                         hInstance,			// application handle
                         NULL);				// No multiple windows!
 
- 	if(!windowHandle) {
+	if(!windowHandle) {
 		std::cout << "Window::Window(): Failed to create window!" << std::endl;
 		return;
 	}
+
+	// Record initial windowed position and size for fullscreen toggle restore
+	GetWindowRect(windowHandle, &windowedRect);
+	isFullScreen = false;
 
 	if(!keyboard) {
 		keyboard	= new Keyboard(windowHandle);
@@ -294,5 +299,52 @@ void	Window::ShowOSPointer(bool show)	{
 	}
 	else{
 		ShowCursor(0);
+	}
+}
+
+void Window::ToggleFullScreen() {
+	if (!windowHandle) {
+		return;
+	}
+
+	HMONITOR hMonitor = MonitorFromWindow(windowHandle, MONITOR_DEFAULTTONEAREST);
+	MONITORINFO mi;
+	mi.cbSize = sizeof(mi);
+	if (!GetMonitorInfo(hMonitor, &mi)) {
+		return;
+	}
+
+	if (!isFullScreen) {
+		// Save current window position and size
+		GetWindowRect(windowHandle, &windowedRect);
+
+		LONG style = GetWindowLong(windowHandle, GWL_STYLE);
+		style &= ~(WS_OVERLAPPEDWINDOW);
+		style |= WS_POPUP;
+		SetWindowLong(windowHandle, GWL_STYLE, style);
+
+		SetWindowPos(windowHandle, HWND_TOP,
+			mi.rcMonitor.left, mi.rcMonitor.top,
+			mi.rcMonitor.right - mi.rcMonitor.left,
+			mi.rcMonitor.bottom - mi.rcMonitor.top,
+			SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+
+		isFullScreen = true;
+		std::cout << "[DISPLAY] Fullscreen ENABLED (F11)" << std::endl;
+	}
+	else {
+		LONG style = GetWindowLong(windowHandle, GWL_STYLE);
+		style &= ~(WS_POPUP);
+		style |= WS_OVERLAPPEDWINDOW;
+		SetWindowLong(windowHandle, GWL_STYLE, style);
+
+		SetWindowPos(windowHandle, HWND_NOTOPMOST,
+			windowedRect.left, windowedRect.top,
+			windowedRect.right - windowedRect.left,
+			windowedRect.bottom - windowedRect.top,
+			SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+
+		isFullScreen = false;
+		std::cout << "[DISPLAY] Fullscreen DISABLED (F11)" << std::endl;
 	}
 }

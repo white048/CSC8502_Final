@@ -92,6 +92,9 @@ int main() {
         std::cout << "  [N] Toggle normal mapping\n";
         std::cout << "  [G] Toggle gamma correction\n";
         std::cout << "\n";
+        std::cout << "WINDOW / DISPLAY:\n";
+        std::cout << "  [F11] Toggle fullscreen / windowed mode\n";
+        std::cout << "\n";
         std::cout << "CAMERA CONTROLS:\n";
         std::cout << "  [W/A/S/D] Camera movement\n";
         std::cout << "  [Space/Ctrl] Camera up/down\n";
