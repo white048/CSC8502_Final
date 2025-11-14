@@ -71,6 +71,9 @@ NclglRenderer::NclglRenderer(Window& parent)
     : OGLRenderer(parent)
     , window(parent)
     , camera(nullptr)
+    , splitScreenEnabled(false)
+    , secondaryCamera(nullptr)
+    , splitScreenToggleKey(KEYBOARD_9)
     , shader(nullptr)
     , lightingShader(nullptr)
     , texturedShader(nullptr)
@@ -268,7 +271,13 @@ NclglRenderer::~NclglRenderer(void) {
     delete shPrefilter;
     delete shBRDF;
     delete skyboxShader;
+
+    // Cameras
     delete camera;
+    if (secondaryCamera) {
+        delete secondaryCamera;
+        secondaryCamera = nullptr;
+    }
 
     // Delete textures
     if (proceduralTexture) {
@@ -866,6 +875,7 @@ void NclglRenderer::LoadAssets() {
     std::cout << "  4           - Cycle geometry mode (WaterSphere/Helmet/TestSphere/Cube)\n";
     std::cout << "  5           - Toggle season (Spring/Winter)\n";
     std::cout << "  0           - Toggle coordinate axes\n";
+    std::cout << "  9           - Toggle split-screen dual view (two cameras)\n";
     std::cout << "  N           - Toggle normal visualization\n";
     std::cout << "  F5          - Toggle IBL\n";
     std::cout << "  F6          - Toggle skybox\n";
@@ -876,6 +886,20 @@ void NclglRenderer::LoadAssets() {
     // 1) Camera
     camera = new Camera(0.0f, 0.0f, Vector3(0, 0, 8));
     std::cout << "[LoadAssets] Camera created\n";
+
+    // Split-screen secondary camera (top-down / orbit view)
+    splitScreenEnabled = false;
+    secondaryCamera = new Camera();
+    splitScreenToggleKey = KEYBOARD_9;
+
+    std::cout << "[DISPLAY] Split-screen toggle key initialised (prefers 9, fallback 8)\n";
+    std::cout << "[DISPLAY] Split-screen toggle key assigned to: "
+              << (splitScreenToggleKey == KEYBOARD_9 ? "9" : "8") << std::endl;
+
+    // Initial secondary camera placement: above water sphere center, looking downwards
+    secondaryCamera->SetPosition(waterSphereCenter + Vector3(0.0f, 15.0f, 20.0f));
+    secondaryCamera->SetPitch(-30.0f);
+    secondaryCamera->SetYaw(180.0f);
 
     // 2) Load all shaders
     shader = new Shader("VertexColorVert.glsl", "VertexColorFrag.glsl");
@@ -1099,6 +1123,8 @@ void NclglRenderer::UpdateScene(float msec) {
         return;
     }
 
+    Keyboard* kb = Window::GetKeyboard();
+
     // Handle all keyboard input (F1-F4, WASD, R, etc.)
     HandleKeyboardInput(msec);
 
@@ -1107,6 +1133,28 @@ void NclglRenderer::UpdateScene(float msec) {
 
     // Convert to seconds for physics/animation
     float deltaTime = msec * 0.001f;
+
+    // ===== Split-screen toggle (numeric 9 preferred, 8 as fallback) =====
+    if (kb) {
+        static bool prevToggleKeyDown = false;
+        bool currentToggleKeyDown = false;
+
+        if (splitScreenToggleKey == KEYBOARD_9) {
+            currentToggleKeyDown = kb->KeyDown(KEYBOARD_9);
+        } else if (splitScreenToggleKey == KEYBOARD_8) {
+            currentToggleKeyDown = kb->KeyDown(KEYBOARD_8);
+        }
+
+        if (currentToggleKeyDown && !prevToggleKeyDown) {
+            splitScreenEnabled = !splitScreenEnabled;
+            std::cout << "[DISPLAY] Split-screen "
+                      << (splitScreenEnabled ? "ENABLED" : "DISABLED")
+                      << " (toggle key=" << (splitScreenToggleKey == KEYBOARD_9 ? "9" : "8")
+                      << ")" << std::endl;
+        }
+
+        prevToggleKeyDown = currentToggleKeyDown;
+    }
 
     // ========== DEBUG: Snow-Only Mode (no early return, just freeze camera) ==========
     if (debugSnowOnlyMode) {
@@ -1143,6 +1191,24 @@ void NclglRenderer::UpdateScene(float msec) {
         // Cube: multi-axis rotation
         modelMatrix = Matrix4::Rotation(rotation, Vector3(0, 1, 0)) *
                       Matrix4::Rotation(rotation * 0.7f, Vector3(1, 0, 0));
+    }
+
+    // ===== Secondary camera auto orbit around scene center (optional) =====
+    if (secondaryCamera) {
+        static float secondaryAngle = 0.0f;
+        secondaryAngle += deltaTime * 0.1f; // Rotation speed (radians per second)
+
+        const float radius = 20.0f;
+        const float height = 15.0f;
+
+        Vector3 center = waterSphereCenter;
+        Vector3 pos = center + Vector3(
+            radius * sin(secondaryAngle),
+            height,
+            radius * cos(secondaryAngle)
+        );
+        secondaryCamera->SetPosition(pos);
+        secondaryCamera->SetPitch(-25.0f);
     }
 
     // [STAGE-J] Update time-of-day system
@@ -1454,8 +1520,12 @@ void NclglRenderer::RenderScene() {
         }
     }
 
-    // Determine if post-processing is active
-    const bool doPostProcess = postProcessEnabled && postProcessFBOReady;
+    // Determine if post-processing is active (disabled in split-screen mode)
+    const bool doPostProcess = !splitScreenEnabled && postProcessEnabled && postProcessFBOReady;
+
+    // Query current framebuffer size
+    const int fbWidth  = static_cast<int>(window.GetScreenSize().x);
+    const int fbHeight = std::max(1, static_cast<int>(window.GetScreenSize().y));
 
     // Stage 1: BEGIN FRAME
     if (doPostProcess) {
@@ -1466,7 +1536,7 @@ void NclglRenderer::RenderScene() {
         BindFBO(0);
     }
 
-    glViewport(0, 0, width, height);
+    glViewport(0, 0, fbWidth, fbHeight);
     glClearColor(0.12f, 0.12f, 0.12f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -1492,132 +1562,205 @@ void NclglRenderer::RenderScene() {
     // ========== END DEBUG (normal rendering continues below) ==========
 
     if (fullPipelineReady) {
-        // Render skybox first (fills background with depth = LEQUAL)
-        std::cout << "[RENDER_STAGE] Skybox\n";
-        RenderSkybox();
+        if (!splitScreenEnabled) {
+            // ---------- Single-view path (original behaviour) ----------
+            std::cout << "[RENDER_STAGE] Skybox\n";
+            RenderSkybox();
 
-        // [STAGE-J] Render celestial bodies (sun & moon) after skybox
-        DrawCelestialBodies();
+            DrawCelestialBodies();
 
-        // Branch on geometry mode to render primary model
-        std::cout << "[RENDER_STAGE] Scene (mode=" << GetGeometryModeName() << ")\n";
-        switch (geomMode) {
-            case GeometryMode::WaterSphere:
-                // Water sphere as primary geometry
-                std::cout << "[RENDER_STAGE] Water (mode=WaterSphere)\n";
-                RenderWater();
-
-                // Render floating island on water sphere
-                InitIslandAssets();  // Load once, then no-op
-                DrawIslandOnWaterSphere(0.016f);  // Pass deltaTime in seconds (~60fps)
-
-                // Render snow particles in Winter mode
-                if (season == SeasonMode::Winter) {
-                    InitSnowSystem();  // Initialize once, then no-op
-                    RenderSnow();      // Magenta debug quad (F9 toggle)
-                    DrawWinterSnow();  // [STAGE-I] Real falling snow particles
-                }
-                break;
-
-            case GeometryMode::Helmet:
-                // Render DamagedHelmet with PBR + IBL
-                if (helmetMesh) {
-                    RenderHelmet();
-                } else {
-                    std::cerr << "[WARN] Helmet mesh not loaded, falling back to cube\n";
+            std::cout << "[RENDER_STAGE] Scene (mode=" << GetGeometryModeName() << ")\n";
+            switch (geomMode) {
+                case GeometryMode::WaterSphere:
+                    std::cout << "[RENDER_STAGE] Water (mode=WaterSphere)\n";
+                    RenderWater();
+                    InitIslandAssets();
+                    DrawIslandOnWaterSphere(0.016f);
+                    if (season == SeasonMode::Winter) {
+                        InitSnowSystem();
+                        RenderSnow();
+                        DrawWinterSnow();
+                    }
+                    break;
+                case GeometryMode::Helmet:
+                    if (helmetMesh) {
+                        RenderHelmet();
+                    } else {
+                        std::cerr << "[WARN] Helmet mesh not loaded, falling back to cube\n";
+                        RenderCubeWithCurrentShader();
+                    }
+                    break;
+                case GeometryMode::TestSphere:
+                    RenderSphere();
+                    break;
+                case GeometryMode::Cube:
+                default:
                     RenderCubeWithCurrentShader();
+                    break;
+            }
+
+            if (showAxes) {
+                RenderCoordinateAxes();
+            }
+
+            static bool reportPrinted = false;
+            if (!reportPrinted && waterRenderer && islandAssetsLoaded) {
+                std::cout << "=========================================\n";
+                std::cout << "[REPORT] Island Boat + Water + TimeOfDay\n";
+                std::cout << "=========================================\n";
+
+                std::cout << "Section A: Camera (BoatOrbit)\n";
+                std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
+                std::cout << "  Functions: UpdateBoatOrbitCamera (auto orbit)\n";
+                std::cout << "  Orbit radius/height derived from islandTopHeight (lazy init)\n";
+                std::cout << "  Modes: Free-fly (manual WASD) vs BoatOrbit (useAutoCamera, key 3 toggle)\n\n";
+
+                std::cout << "Section B: Island Layout\n";
+                std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
+                std::cout << "  Functions: InitIslandAssets, BuildIslandSceneGraph, DrawIslandOnWaterSphere\n";
+                std::cout << "  Parts (Spring/Winter) = " << islandSpringParts.size() << " / " << islandWinterParts.size() << "\n";
+                std::cout << "  All parts use fixed local transforms relative to islandRootMatrix; no per-part drift.\n";
+                std::cout << "  Root bobbing amplitude = islandBobAmp, frequency = islandBobHz; tiltDeg = " << islandTiltDeg << "\n\n";
+
+                std::cout << "Section C: Water / Foam\n";
+                std::cout << "  Files: src/Renderer_NGL/WaterRenderer.cpp, assets/shaders/water_sphere.frag\n";
+                std::cout << "  Uniforms: uBoatWorldPos (islandRootPosition), uFoamRadius, uFoamWidth, uFoamIntensity, uFoamDebug\n";
+                std::cout << "  Defaults: foamRadius ~= 0.15 * waterRadius, foamWidth ~= 0.05 * waterRadius, foamIntensity ~= 0.7\n\n";
+
+                std::cout << "Section D: Day/Night Cycle\n";
+                std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
+                std::cout << "  timeOfDay in [0,1): 0=sunrise (east), 0.25=noon, 0.5=sunset (west), 0.75=midnight\n";
+                std::cout << "  SunDir = normalize(east * cos(theta) + up * sin(theta)), theta = 2*pi*timeOfDay\n";
+                std::cout << "  lightHeight = SunDir.y, dayFactor = clamp(lightHeight*0.5+0.5, 0, 1), dayMask = smoothstep(0.1,0.6,dayFactor)\n";
+                std::cout << "  sunIntensity ~ dayMask, moonIntensity ~ (1-dayMask)*0.7 for water and island lighting.\n\n";
+
+                std::cout << "Section E: Quick Tuning Guide\n";
+                std::cout << "  Camera: orbit radius (2.0*R), heightOffset (0.3*R), period (20s) in TrackPosition.\n";
+                std::cout << "  Island: bob amplitude/frequency in islandBobAmp / islandBobHz; tilt in islandTiltDeg / islandTiltHz.\n";
+                std::cout << "  Foam: radius/width/intensity via SetBoatFoamParams and shader uniforms uFoamRadius/uFoamWidth/uFoamIntensity.\n";
+                std::cout << "  TimeOfDay: dayNightSpeed controls day length; smoothstep thresholds (0.1,0.6) control transition softness.\n\n";
+
+                reportPrinted = true;
+            }
+        } else {
+            // ---------- Split-screen path: no post-process, two cameras ----------
+            const int halfWidth = fbWidth / 2;
+
+            // Cache primary camera state
+            Vector3 primaryPos   = camera->GetPosition();
+            float   primaryYaw   = camera->GetYaw();
+            float   primaryPitch = camera->GetPitch();
+
+            // Left viewport: main camera
+            glViewport(0, 0, halfWidth, fbHeight);
+            std::cout << "[RENDER_STAGE] Split LEFT (main camera)\n";
+
+            // Ensure camera/view matrix reflect primary camera state
+            camera->SetPosition(primaryPos);
+            camera->SetYaw(primaryYaw);
+            camera->SetPitch(primaryPitch);
+            viewMatrix = camera->BuildViewMatrix();
+
+            RenderSkybox();
+            DrawCelestialBodies();
+
+            switch (geomMode) {
+                case GeometryMode::WaterSphere:
+                    RenderWater();
+                    InitIslandAssets();
+                    DrawIslandOnWaterSphere(0.016f);
+                    if (season == SeasonMode::Winter) {
+                        InitSnowSystem();
+                        RenderSnow();
+                        DrawWinterSnow();
+                    }
+                    break;
+                case GeometryMode::Helmet:
+                    if (helmetMesh) RenderHelmet();
+                    else RenderCubeWithCurrentShader();
+                    break;
+                case GeometryMode::TestSphere:
+                    RenderSphere();
+                    break;
+                case GeometryMode::Cube:
+                default:
+                    RenderCubeWithCurrentShader();
+                    break;
+            }
+
+            if (showAxes) {
+                RenderCoordinateAxes();
+            }
+
+            // Right viewport: secondary camera
+            if (secondaryCamera) {
+                glViewport(halfWidth, 0, fbWidth - halfWidth, fbHeight);
+                std::cout << "[RENDER_STAGE] Split RIGHT (secondary camera)\n";
+
+                // Temporarily drive main camera from secondary camera pose
+                Vector3 secondaryPos   = secondaryCamera->GetPosition();
+                float   secondaryYaw   = secondaryCamera->GetYaw();
+                float   secondaryPitch = secondaryCamera->GetPitch();
+                camera->SetPosition(secondaryPos);
+                camera->SetYaw(secondaryYaw);
+                camera->SetPitch(secondaryPitch);
+                viewMatrix = camera->BuildViewMatrix();
+
+                RenderSkybox();
+                DrawCelestialBodies();
+
+                switch (geomMode) {
+                    case GeometryMode::WaterSphere:
+                        RenderWater();
+                        InitIslandAssets();
+                        DrawIslandOnWaterSphere(0.016f);
+                        if (season == SeasonMode::Winter) {
+                            InitSnowSystem();
+                            RenderSnow();
+                            DrawWinterSnow();
+                        }
+                        break;
+                    case GeometryMode::Helmet:
+                        if (helmetMesh) RenderHelmet();
+                        else RenderCubeWithCurrentShader();
+                        break;
+                    case GeometryMode::TestSphere:
+                        RenderSphere();
+                        break;
+                    case GeometryMode::Cube:
+                    default:
+                        RenderCubeWithCurrentShader();
+                        break;
                 }
-                break;
 
-            case GeometryMode::TestSphere:
-                // PBR test sphere rendering
-                RenderSphere();
-                break;
+                if (showAxes) {
+                    RenderCoordinateAxes();
+                }
 
-            case GeometryMode::Cube:
-                // Standard cube rendering (Phong/Textured/VertexColor)
-                RenderCubeWithCurrentShader();
-                break;
+                // Restore primary camera state for subsequent operations
+                camera->SetPosition(primaryPos);
+                camera->SetYaw(primaryYaw);
+                camera->SetPitch(primaryPitch);
+                viewMatrix = camera->BuildViewMatrix();
+            }
 
-            default:
-                std::cerr << "[ERROR] Unknown geometry mode\n";
-                RenderCubeWithCurrentShader();
-                break;
+            // Restore full viewport before post-process / buffer swap
+            glViewport(0, 0, fbWidth, fbHeight);
         }
-
-        // Render coordinate axes for reference (only if enabled)
-        if (showAxes) {
-            RenderCoordinateAxes();
-        }
-
-        // Print final modification report once after systems are active
-        static bool reportPrinted = false;
-        if (!reportPrinted && waterRenderer && islandAssetsLoaded) {
-            std::cout << "=========================================\n";
-            std::cout << "[REPORT] Island Boat + Water + TimeOfDay\n";
-            std::cout << "=========================================\n";
-
-            // CAMERA SECTION
-            std::cout << "Section A: Camera (BoatOrbit)\n";
-            std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
-            std::cout << "  Functions: UpdateBoatOrbitCamera (auto orbit)\n";
-            std::cout << "  Orbit radius/height derived from islandTopHeight (lazy init)\n";
-            std::cout << "  Modes: Free-fly (manual WASD) vs BoatOrbit (useAutoCamera, key 3 toggle)\n\n";
-
-            // ISLAND LAYOUT SECTION
-            std::cout << "Section B: Island Layout\n";
-            std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
-            std::cout << "  Functions: InitIslandAssets, BuildIslandSceneGraph, DrawIslandOnWaterSphere\n";
-            std::cout << "  Parts (Spring/Winter) = " << islandSpringParts.size() << " / " << islandWinterParts.size() << "\n";
-            std::cout << "  All parts use fixed local transforms relative to islandRootMatrix; no per-part drift.\n";
-            std::cout << "  Root bobbing amplitude = islandBobAmp, frequency = islandBobHz; tiltDeg = " << islandTiltDeg << "\n\n";
-
-            // WATER / FOAM SECTION
-            std::cout << "Section C: Water / Foam\n";
-            std::cout << "  Files: src/Renderer_NGL/WaterRenderer.cpp, assets/shaders/water_sphere.frag\n";
-            std::cout << "  Uniforms: uBoatWorldPos (islandRootPosition), uFoamRadius, uFoamWidth, uFoamIntensity, uFoamDebug\n";
-            std::cout << "  Defaults: foamRadius ~= 0.15 * waterRadius, foamWidth ~= 0.05 * waterRadius, foamIntensity ~= 0.7\n\n";
-
-            // DAY/NIGHT SECTION
-            std::cout << "Section D: Day/Night Cycle\n";
-            std::cout << "  File: src/Renderer_NGL/NclglRenderer.cpp\n";
-            std::cout << "  timeOfDay in [0,1): 0=sunrise (east), 0.25=noon, 0.5=sunset (west), 0.75=midnight\n";
-            std::cout << "  SunDir = normalize(east * cos(theta) + up * sin(theta)), theta = 2*pi*timeOfDay\n";
-            std::cout << "  lightHeight = SunDir.y, dayFactor = clamp(lightHeight*0.5+0.5, 0, 1), dayMask = smoothstep(0.1,0.6,dayFactor)\n";
-            std::cout << "  sunIntensity ~ dayMask, moonIntensity ~ (1-dayMask)*0.7 for water and island lighting.\n\n";
-
-            // QUICK TUNING GUIDE
-            std::cout << "Section E: Quick Tuning Guide\n";
-            std::cout << "  Camera: orbit radius (2.0*R), heightOffset (0.3*R), period (20s) in TrackPosition.\n";
-            std::cout << "  Island: bob amplitude/frequency in islandBobAmp / islandBobHz; tilt in islandTiltDeg / islandTiltHz.\n";
-            std::cout << "  Foam: radius/width/intensity via SetBoatFoamParams and shader uniforms uFoamRadius/uFoamWidth/uFoamIntensity.\n";
-            std::cout << "  TimeOfDay: dayNightSpeed controls day length; smoothstep thresholds (0.1,0.6) control transition softness.\n\n";
-
-            reportPrinted = true;
-        }
-    }
-    else {
-        // Fallback: only if full pipeline NOT ready (emergency failsafe)
+    } else {
         std::cerr << "[WARN] Full pipeline not ready, falling back to minimal triangle\n";
         useMinimalPipeline = true;
         RenderMinimalTriangle();
     }
 
-    // Stage 3: POST-PROCESSING (if enabled and FBO ready)
-    if (doPostProcess) {
-        // Bind default framebuffer and render FBO texture to fullscreen quad
+    // Stage 3: POST-PROCESSING (single-view only)
+    if (!splitScreenEnabled && doPostProcess) {
         BindFBO(0);
-        glViewport(0, 0, width, height);
+        glViewport(0, 0, fbWidth, fbHeight);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-        // TODO: Render fullscreen quad with postProcessShader
-        // For now, just copy the FBO texture (blit or simple shader)
-        // This prevents the minimal triangle from appearing
+        // TODO: Fullscreen quad post-process
     }
 
-    // Snow rendering is called from WaterSphere branch when season == Winter
-
-    // Stage 4: END FRAME
     SwapBuffers();
 
     CHECK_GL_ERROR("RenderScene");

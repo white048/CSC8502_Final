@@ -86,6 +86,13 @@ protected:
     Window& window;
     Camera* camera;
 
+    // Split-screen support
+    bool    splitScreenEnabled;
+    Camera* secondaryCamera;
+
+    // Split-screen toggle key: prefers 9, fallback 8 if needed
+    int     splitScreenToggleKey;
+
     // Multiple shaders for different modes
     Shader* shader;              // Basic/VertexColor shader
     Shader* lightingShader;      // Phong lighting shader
