@@ -16,7 +16,6 @@ WaterRenderer::WaterRenderer()
     , foamRadius(0.0f)
     , foamWidth(0.0f)
     , foamIntensity(0.7f)
-    , foamDebug(0)
 {
 }
 
@@ -103,12 +102,15 @@ Mesh* WaterRenderer::CreateSphereMesh(float radius, int segments, int rings) {
 
 void WaterRenderer::SetBoatFoamParams(const Vector3& boatPos,
                                       float radius, float width,
-                                      float intensity, bool debugMask) {
-    boatWorldPos  = boatPos;
-    foamRadius    = radius;
-    foamWidth     = width;
-    foamIntensity = intensity;
-    foamDebug     = debugMask ? 1 : 0;
+                                      float intensity) {
+    boatWorldPos   = boatPos;
+    foamRadius     = std::max(0.0f, radius);
+    foamWidth      = std::max(0.0f, width);
+    foamIntensity  = std::max(0.0f, intensity);
+
+    std::cout << "[FOAM] pos=(" << boatWorldPos.x << "," << boatWorldPos.y << "," << boatWorldPos.z
+              << ") R=" << foamRadius << " W=" << foamWidth
+              << " I=" << foamIntensity << std::endl;
 }
 
 bool WaterRenderer::Init(const std::string& normalMap1Path, const std::string& normalMap2Path) {
@@ -197,7 +199,10 @@ void WaterRenderer::Render(const Matrix4& viewMatrix, const Matrix4& projMatrix,
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
     }
 
-    // Enable blending for water transparency
+    // Ensure reasonable depth / culling / blending state for water
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
@@ -225,7 +230,6 @@ void WaterRenderer::Render(const Matrix4& viewMatrix, const Matrix4& projMatrix,
     glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uFoamRadius"), foamRadius);
     glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uFoamWidth"), foamWidth);
     glUniform1f(glGetUniformLocation(waterShader->GetProgram(), "uFoamIntensity"), foamIntensity);
-    glUniform1i(glGetUniformLocation(waterShader->GetProgram(), "uFoamDebug"), foamDebug);
 
     // Sun / Moon directional lighting parameters
     glUniform3f(glGetUniformLocation(waterShader->GetProgram(), "uSunDir"),

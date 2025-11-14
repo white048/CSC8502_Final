@@ -38,7 +38,6 @@ uniform vec3  uBoatWorldPos;
 uniform float uFoamRadius;
 uniform float uFoamWidth;
 uniform float uFoamIntensity;
-uniform int   uFoamDebug;
 
 // Sun / Moon directional lighting (Stage K2)
 uniform vec3 uSunDir;       // Direction from origin towards sun
@@ -129,6 +128,17 @@ vec3 calculateRefraction(vec3 N, vec3 V, float radius) {
 // ============================================================================
 
 void main() {
+    // Precompute boat foam mask (used later when compositing color)
+    vec3 worldPos = vWorldPos;
+    float d = length(worldPos.xz - uBoatWorldPos.xz);
+
+    float ringInner = uFoamRadius - uFoamWidth;
+    float ringOuter = uFoamRadius + uFoamWidth;
+
+    float ringMask = 1.0 - smoothstep(ringInner, ringOuter, d);
+    float wobble   = 1.0 + 0.12 * sin(uTime * 0.7 + d * 0.35);
+    float foamMask = clamp(ringMask * wobble, 0.0, 1.0);
+
     // Debug mode: flat shading with simple color
     if (uDebugFlat == 1) {
         FragColor = vec4(0.2, 0.5, 0.7, 1.0);
@@ -190,28 +200,9 @@ void main() {
     float foamBand = smoothstep(bandStart, bandEnd, relY);
     color = mix(color, FOAM_COLOR, foamBand * 0.6);
 
-    // Boat-centered foam / wave ring around island "boat"
-    vec2 pXZ    = vWorldPos.xz;
-    vec2 boatXZ = uBoatWorldPos.xz;
-    float d     = length(pXZ - boatXZ);
-    float ringInner = uFoamRadius - uFoamWidth;
-    float ringOuter = uFoamRadius + uFoamWidth;
-    float ringMask  = 1.0 - smoothstep(ringInner, ringOuter, d);
+    // Boat foam ring: mix bright foam over base water color
+    vec3 foamColor     = vec3(0.95, 0.98, 1.0);
+    vec3 colorWithFoam = mix(color, foamColor, foamMask * uFoamIntensity);
 
-    // Subtle temporal wobble to keep foam lively
-    float wobble = 1.0 + 0.1 * sin(uTime * 0.5 + d * 0.3);
-    float foamMask = clamp(ringMask * wobble, 0.0, 1.0);
-
-    vec3 boatFoamColor = vec3(0.95, 0.97, 1.0);
-    color = mix(color, boatFoamColor, foamMask * uFoamIntensity);
-
-    // Optional debug: visualize foam mask only
-    if (uFoamDebug == 1) {
-        FragColor = vec4(vec3(foamMask), 1.0);
-        return;
-    }
-
-    // Output with slight transparency
-    float alpha = mix(0.9, 1.0, fresnel);  // More opaque at grazing angles
-    FragColor = vec4(color, alpha);
+    FragColor = vec4(colorWithFoam, 1.0);
 }

@@ -49,7 +49,7 @@ public:
     // Boat-centered foam parameters (around island "boat")
     void SetBoatFoamParams(const Vector3& boatPos,
                            float radius, float width,
-                           float intensity, bool debugMask);
+                           float intensity);
 
     // Update animation time
     void Update(float deltaTime);
@@ -88,5 +88,4 @@ private:
     float   foamRadius;
     float   foamWidth;
     float   foamIntensity;
-    int     foamDebug;
 };

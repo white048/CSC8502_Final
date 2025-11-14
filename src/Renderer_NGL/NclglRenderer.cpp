@@ -3498,13 +3498,22 @@ void NclglRenderer::RenderWater() {
     float sunIntensity  = dayMask;
     float moonIntensity = nightMask * 0.7f; // Slightly dimmer moon
 
-    // Boat-centered foam parameters (default ring around island root)
-    if (islandRootPosition.x != 0.0f || islandRootPosition.y != 0.0f || islandRootPosition.z != 0.0f) {
-        float R = waterRenderer->GetSettings().radius;
-        float foamRadius   = R * 0.15f;  // around boat
-        float foamWidth    = R * 0.05f;
-        float foamStrength = 0.7f;
-        waterRenderer->SetBoatFoamParams(islandRootPosition, foamRadius, foamWidth, foamStrength, false);
+    // Boat-centered foam parameters: island acts as a small boat
+    {
+        const WaterSettings& ws = waterRenderer->GetSettings();
+        const float R = ws.radius;
+
+        Vector3 boatCenter = islandRootPosition;
+        if (boatCenter.Length() < 0.001f) {
+            boatCenter = waterSphereCenter;
+        }
+
+        float foamRadius    = 0.22f * R;
+        float foamWidth     = 0.06f * R;
+        float foamIntensity = 0.9f;
+
+        waterRenderer->SetBoatFoamParams(boatCenter, foamRadius, foamWidth,
+                                         foamIntensity);
     }
 
     waterRenderer->Render(viewMatrix, projMatrix, camera->GetPosition(),
